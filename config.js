@@ -1,6 +1,7 @@
-// EvenSquare configuration — set once by whoever hosts the app.
-// Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web).
-// Authorised JavaScript origin = the URL where you host EvenSquare (e.g. https://yourname.github.io).
+// EvenSquare configuration — set once by whoever hosts the app (see README → "Owner setup").
+// All three values are public by design (they ship to every browser); the API key is locked to the site's address.
 window.EVENSQUARE_CONFIG = {
-  googleClientId: '', // e.g. '1234567890-abc.apps.googleusercontent.com'
+  googleClientId: '', // OAuth client ID (Web), e.g. '1234567890-abc.apps.googleusercontent.com'
+  googleApiKey: '',   // Browser API key, restricted to the Google Picker API + this site's URLs
+  googleAppId: '',    // Google Cloud project NUMBER (not the ID), e.g. '1234567890'
 };

@@ -229,6 +229,9 @@
 
   function render() {
     charts.forEach(c => c.destroy()); charts = [];
+    // invite link: #/join/<driveFileId>
+    const jm = location.hash.match(/^#\/join\/([-\w]{20,})/);
+    if (jm) { history.replaceState(null, '', location.pathname + location.search + '#/dashboard'); render(); openJoin(jm[1]); return; }
     renderShell();
     const s = space(), m = $('#main');
     if (!s || !sharedSpace()) { m.innerHTML = vOnboarding(); return; }
@@ -260,6 +263,7 @@
       <div class="row" style="justify-content:center;margin-top:18px;gap:8px">
         <button class="btn" data-act="joinSpace">${icon('share')} Join a shared space</button>
         <button class="btn" data-act="restoreBackup">${icon('file')} Restore backup</button>
+        ${K.sync.standalone() ? '' : `<button class="btn" data-act="install">${icon('download')} Install app</button>`}
       </div>
     </div>`;
   }
@@ -514,7 +518,7 @@
       <div class="card"><div class="card-h"><h3>Backup & data</h3></div><div class="row">
         <button class="btn" data-act="backup">${icon('download')} Export backup</button><button class="btn" data-act="restoreBackup">${icon('file')} Restore</button>
         <button class="btn danger" data-act="deleteSpace">${icon('trash')} Delete space</button></div>
-        <p class="muted small" style="margin:10px 0 0">Install: in Chrome/Edge use the install icon in the address bar; on iPhone Share → Add to Home Screen; on Android menu → Install app.</p></div>
+        <div class="row" style="margin-top:10px;justify-content:space-between">${K.sync.standalone() ? '<span class="muted small">Installed as an app ✓</span>' : `<button class="btn sm" data-act="install">${icon('download')} Install app</button>`}<a class="muted small" href="privacy.html">Privacy</a></div></div>
     </div>`;
   }
   function syncCard(s) {
@@ -525,7 +529,7 @@
       <div class="row" style="justify-content:space-between"><span>${on ? `<span class="tag good">Connected</span> ${esc(K.sync.email)}` : '<span class="tag">Not connected</span>'}</span>
         <div class="row">${on ? `<button class="btn sm" data-act="syncNow">Sync now</button><button class="btn sm" data-act="disconnect">Disconnect</button>` : `<button class="btn primary sm" data-act="syncNow">${icon('cloud')} Connect Google Drive</button>`}</div></div>
       ${s.driveFileId ? `<div class="field"><span>Invite someone (they get edit access to this space's file)</span><div class="row"><input class="input" id="shareEmail" type="email" placeholder="partner@gmail.com" style="flex:1"><button class="btn" data-act="share" ${on ? '' : 'disabled'}>${icon('share')} Invite</button></div></div>
-        <div class="field"><span>Share code (for “Join a shared space”)</span><div class="row"><input class="input" readonly value="${esc(s.driveFileId)}" style="flex:1;font-size:12px"><button class="btn sm" data-act="copyCode">Copy</button></div></div>` : `<p class="small muted" style="margin:0">Connect to create this space's file in your Drive folder “EvenSquare”.</p>`}
+        <div class="field"><span>Invite link (send it after inviting their email above)</span><div class="row"><input class="input" readonly value="${esc(inviteLink(s))}" style="flex:1;font-size:12px"><button class="btn sm" data-act="copyInvite">${navigator.share ? 'Share' : 'Copy'}</button></div></div>` :`<p class="small muted" style="margin:0">Connect to create this space's file in your Drive folder “EvenSquare”.</p>`}
       <p class="small muted" style="margin:0">Last sync: ${s.lastSyncedAt ? new Date(s.lastSyncedAt).toLocaleString() : 'never'}${syncSt.msg ? ' · ' + esc(syncSt.msg) : ''}</p></div>`;
   }
 
@@ -642,20 +646,58 @@
       <div class="row" style="justify-content:space-between">${!isNew && !['other', 'income'].includes(c.id) ? `<button class="btn danger" data-act="cDelete" data-id="${c.id}">${icon('trash')} Delete</button>` : '<span></span>'}<button class="btn primary" data-act="cSave" data-id="${c.id || ''}">Save</button></div></div>`);
   }
 
-  async function openJoin() {
-    if (!K.sync.configured()) { if (!space()) { toast('Sync is not configured yet — see README'); return; } location.hash = '#/settings'; toast('Set up Google sync first'); return; }
-    try { await K.sync.connect(true); } catch (e) { toast(e.message); return; }
-    openModal(`<div class="modal-h"><h2>Join a shared space</h2><button class="btn icon" data-act="close">${icon('x')}</button></div><div class="stack" id="joinBody"><p class="muted">Looking for spaces shared with ${esc(K.sync.email)}…</p></div>`);
+  const inviteLink = s => K.sync.appUrl() + '#/join/' + s.driveFileId;
+
+  // ---------- install ----------
+  let installEvt = null; // Chrome/Edge/Android give us a real install prompt; Safari needs instructions
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+  window.addEventListener('appinstalled', () => { installEvt = null; toast('Installed ✓'); softRender(); });
+  async function installApp() {
+    if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice.catch(() => null); if (r && r.outcome === 'accepted') installEvt = null; return; }
+    const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const mac = /Macintosh/.test(ua) && !ios, safari = /Safari/.test(ua) && !/Chrome|CriOS|Edg|Firefox|FxiOS/.test(ua);
+    const steps = ios ? ['Tap the <b>Share</b> button (square with arrow).', 'Scroll down and tap <b>Add to Home Screen</b>.', 'Tap <b>Add</b>. EvenSquare is now on your home screen.']
+      : mac && safari ? ['In the menu bar choose <b>File → Add to Dock</b>.', 'Click <b>Add</b>. EvenSquare opens like a normal Mac app.']
+      : /Firefox/.test(ua) ? ['Firefox can’t install apps. Open this page in <b>Chrome</b>, <b>Edge</b> or <b>Safari</b> and click Install app there.']
+      : ['Click the <b>install icon</b> at the right end of the address bar (or menu ⋮ → <b>Install EvenSquare</b>).', 'Click <b>Install</b>. EvenSquare gets its own window and a desktop/Start-menu icon.'];
+    openModal(`<div class="modal-h"><h2>Install EvenSquare</h2><button class="btn icon" data-act="close">${icon('x')}</button></div><ol style="margin:0;padding-left:20px;line-height:1.7">${steps.map(x => `<li>${x}</li>`).join('')}</ol>`);
+  }
+
+  // Join flow. fileId comes from an invite link (#/join/<id>). Sign-in and the picker both need a click,
+  // so every step is a button in the modal.
+  async function openJoin(fileId) {
+    if (!K.sync.configured()) { toast('Sync is not set up on this copy of EvenSquare yet'); return; }
+    const head = `<div class="modal-h"><h2>${fileId ? 'You’re invited 🎉' : 'Join a shared space'}</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>`;
+    if (!K.sync.hasToken()) {
+      openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">${fileId ? 'Someone shared an EvenSquare space with you. ' : ''}Sign in with the Google account the invite was sent to.</p>
+        <button class="btn primary" data-act="joinConnect" data-id="${fileId || ''}">${icon('cloud')} Continue with Google</button></div>`);
+      return;
+    }
+    if (fileId) {
+      openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">Signed in as ${esc(K.sync.email)}. Google will now ask you to confirm the shared file — tap it, then <b>Select</b>.</p>
+        <button class="btn primary" data-act="joinPick" data-id="${fileId}">Open the shared space ${icon('arrow')}</button></div>`);
+      return;
+    }
+    openModal(`${head}<div class="stack" id="joinBody"><p class="muted">Looking for spaces shared with ${esc(K.sync.email)}…</p></div>`);
     let files = [];
     try { files = await K.sync.listShared(); } catch (e) { console.warn(e); }
     const known = new Set(Object.values(DB.spaces).map(s => s.driveFileId));
     const avail = files.filter(f => !known.has(f.id));
-    $('#joinBody').innerHTML = `${avail.length ? avail.map(f => `<button class="btn" style="justify-content:space-between" data-act="joinFile" data-id="${f.id}"><span>${esc(f.name.replace(/^EvenSquare – |\.json$/g, ''))}</span><span class="muted small">${esc(f.owners?.[0]?.displayName || '')}</span></button>`).join('') : '<p class="muted" style="margin:0">No new shared spaces found. Ask the owner to invite your Google account, or paste a share code:</p>'}
-      <div class="row"><input class="input" id="joinCode" placeholder="Share code or Drive link" style="flex:1"><button class="btn primary" data-act="joinFile">Join</button></div>`;
+    $('#joinBody').innerHTML = `${avail.map(f => `<button class="btn" style="justify-content:space-between" data-act="joinFile" data-id="${f.id}"><span>${esc(f.name.replace(/^EvenSquare – |\.json$/g, ''))}</span><span class="muted small">${esc(f.owners?.[0]?.displayName || '')}</span></button>`).join('')}
+      <p class="muted small" style="margin:0">${avail.length ? 'Not listed? ' : ''}Open the invite link you got by email — or find the space in your Google Drive:</p>
+      <button class="btn ${avail.length ? '' : 'primary'}" data-act="joinPick">${icon('cloud')} Choose from Google Drive</button>`;
+  }
+  async function joinPick(fileId) {
+    try {
+      const id = await K.sync.pickSpace(fileId || undefined);
+      if (id) joinFile(id);
+    } catch (e) { if (e.needsAuth) openJoin(fileId); else toast(e.message); }
   }
   async function joinFile(id) {
     try {
-      const data = await K.sync.join(id);
+      let data;
+      try { data = await K.sync.join(id); }
+      catch (e) { if (!e.needsPick) throw e; const picked = await K.sync.pickSpace(e.fileId); if (!picked) return; data = await K.sync.join(picked); }
       DB.spaces[data.id] = data.id in DB.spaces ? K.mergeSpaces(DB.spaces[data.id], data).merged : data;
       DB.spaces[data.id].driveFileId = data.driveFileId; DB.spaces[data.id].lastSyncedAt = Date.now();
       LOC.activeId = data.id; persist(); persistLoc(); closeModal(); location.hash = '#/dashboard'; render();
@@ -737,7 +779,10 @@
       DB.spaces[s.id] = s; LOC.activeId = s.id; LOC.me[s.id] = Object.values(s.members)[0].id; persist(); persistLoc();
       location.hash = '#/dashboard'; render(); toast('Space created ✓');
     },
-    joinSpace: openJoin,
+    joinSpace: () => openJoin(),
+    joinConnect: async el => { const id = el.dataset.id || ''; try { await K.sync.connect(true, id ? '#/join/' + id : '#/dashboard'); closeModal(); render(); openJoin(id || undefined); } catch (e) { if (!/Opening/.test(e.message)) toast(e.message); } },
+    joinPick: el => joinPick(el.dataset.id),
+    install: () => installApp(),
     joinFile: el => { const id = el.dataset.id || ($('#joinCode') && $('#joinCode').value.trim()); if (id) joinFile(id); },
     pickMe: el => { LOC.me[space().id] = el.dataset.id; persistLoc(); closeModal(); render(); },
     setMe: el => { LOC.me[space().id] = el.dataset.id; persistLoc(); render(); },
@@ -752,8 +797,8 @@
     saveClientId: () => { const v = $('#clientIdIn').value.trim(); if (!/apps\.googleusercontent\.com$/.test(v)) return toast('That does not look like a Client ID'); localStorage.setItem('evensquare.clientId', v); render(); },
     syncNow: () => syncNow(true),
     disconnect: () => { K.sync.disconnect(); setSync('idle'); render(); },
-    share: async () => { const email = $('#shareEmail').value.trim(); if (!/@/.test(email)) return toast('Enter an email'); try { await K.sync.share(space().driveFileId, email); toast('Invite sent to ' + email); $('#shareEmail').value = ''; } catch (e) { toast(e.message); } },
-    copyCode: () => { navigator.clipboard.writeText(space().driveFileId); toast('Copied'); },
+    share: async () => { const email = $('#shareEmail').value.trim(); if (!/@/.test(email)) return toast('Enter an email'); try { await K.sync.share(space().driveFileId, email, inviteLink(space())); toast('Invite sent to ' + email); $('#shareEmail').value = ''; } catch (e) { toast(e.message); } },
+    copyInvite: async () => { const url = inviteLink(space()); if (navigator.share) { try { await navigator.share({ title: 'Join me on EvenSquare', text: 'Our shared finances on EvenSquare:', url }); } catch (_) {} } else { await navigator.clipboard.writeText(url); toast('Invite link copied'); } },
     backup: () => { const s = space(); download(`evensquare-${s.name.replace(/\W+/g, '-')}-${today()}.json`, JSON.stringify(K.exportable(s), null, 1), 'application/json'); },
     restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { const d = JSON.parse(await i.files[0].text()); if (!d.id || !d.tx) throw new Error('Not an EvenSquare backup'); DB.spaces[d.id] = DB.spaces[d.id] ? K.mergeSpaces(DB.spaces[d.id], d).merged : d; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
     deleteSpace: () => { const s = space(); if (prompt(`Type the space name to delete it from this device:\n${s.name}`) !== s.name) return; delete DB.spaces[s.id]; LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null; persist(); persistLoc(); render(); toast('Deleted from this device (Drive file kept)'); },
@@ -834,6 +879,7 @@
   });
   persist();
   applyTheme(); render();
+  { const ae = sessionStorage.getItem('evensquare.authError'); if (ae) { sessionStorage.removeItem('evensquare.authError'); toast(ae); } }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   // try silent reconnect once Google script is ready (works when the browser allows it)
   window.addEventListener('load', () => { if (K.sync.configured() && K.sync.wasConnected()) setTimeout(() => K.sync.connect(false).then(() => syncNow(false)).catch(() => setSync('idle')), 800); });

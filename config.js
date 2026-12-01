@@ -1,7 +1,8 @@
 // EvenSquare configuration — set once by whoever hosts the app (see README → "Owner setup").
 // All three values are public by design (they ship to every browser); the API key is locked to the site's address.
 window.EVENSQUARE_CONFIG = {
-  googleClientId: '', // OAuth client ID (Web), e.g. '1234567890-abc.apps.googleusercontent.com'
-  googleApiKey: '',   // Browser API key, restricted to the Google Picker API + this site's URLs
-  googleAppId: '',    // Google Cloud project NUMBER (not the ID), e.g. '1234567890'
+  // Google Cloud project "evensquare" (console.cloud.google.com/home/dashboard?project=evensquare)
+  googleClientId: '26918786480-mk8im2ng14hcc9j3ia8h80uf7a6ldtkf.apps.googleusercontent.com', // OAuth client "EvenSquare web"
+  googleApiKey: 'AIzaSyBp-J0zzBY5AoTCRuI1kriLq5OhHoZ1PSM', // "EvenSquare Picker (browser)": Picker API only, ezis222.github.io/evensquare + localhost:8080
+  googleAppId: '26918786480', // project NUMBER (not the ID)
 };

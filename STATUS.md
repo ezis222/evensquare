@@ -3,6 +3,7 @@ Updated: 2026-12-01
 ## Goal
 An installable PWA for sharing finances (couples/families/solo). It auto-syncs via Google Drive, imports bank statements (CSV/XLSX/PDF) with cleaning and auto-categories, shows who owes whom per month and in total, and has strong analytics. **It may be sold on Etsy or elsewhere.** Full spec: `PROJECT_PROMPT.md`.
 ## Done (newest first)
+- 2026-12-01: Set up in Claude Code at `~/Code/ourfolio`: CLAUDE.md, .gitignore, git repo. Local smoke test passed (create space, add expense, Revolut CSV import incl. reverted/top-up/duplicate handling, all views, mobile layout, 0 console errors).
 - 2026-12-01: Moving to Claude Code (desktop). This folder is now the source of truth.
 - Renamed to **Ourfolio** everywhere: UI, title, manifest, Drive folder `Ourfolio`, files `Ourfolio – <space>.json` / `Ourfolio – My spending (private).json`, appProperties key `ourfolio`, localStorage `ourfolio.v1` / `ourfolio.local` / `ourfolio.*`, `window.OURFOLIO_CONFIG`, SW cache `ourfolio-v1`. The JS namespace stays `K`.
 - v0.2: private "My spending" space plus its own dashboard.
@@ -20,6 +21,7 @@ An installable PWA for sharing finances (couples/families/solo). It auto-syncs v
 ## Next step
 Host on GitHub Pages (repo e.g. `ourfolio`) + create the OAuth Client ID. Then: live-test sync, test real Revolut/UBS exports, then the selling prep (`drive.file` + Picker, landing page, Etsy listing) and v0.3 features.
 ## Session log
+- 2026-12-01: Claude Code takeover, local smoke test OK, no fixes needed. Test file: `test-data/revolut-sample.csv` (gitignored).
 - 2026-12-01: Exported to local folder for Claude Code.
 - 2026-11-14: Renamed Kopā → Ourfolio.
 - 2026-11-14: Private My spending space.

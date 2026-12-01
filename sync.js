@@ -1,16 +1,25 @@
-// Ourfolio — Google Drive sync (one JSON file per space, record-level merge)
+// EvenSquare — Google Drive sync (one JSON file per space, record-level merge)
 (function () {
   'use strict';
   const K = (window.K = window.K || {});
   const SCOPE = 'https://www.googleapis.com/auth/drive';
-  const FOLDER = 'Ourfolio';
+  const FOLDER = 'EvenSquare';
   let token = null, tokenExp = 0, client = null;
 
-  const S = (K.sync = { email: localStorage.getItem('ourfolio.gemail') || '' });
+  // One-time migration from the old name: copy ourfolio.* keys to evensquare.* (sync.js loads before app.js).
+  // folderId is skipped on purpose: the Drive folder is now "EvenSquare", so it gets looked up / created fresh.
+  try {
+    Object.keys(localStorage).filter(k => k.startsWith('ourfolio.') && k !== 'ourfolio.folderId').forEach(k => {
+      const nk = 'evensquare.' + k.slice(9);
+      if (localStorage.getItem(nk) === null) localStorage.setItem(nk, localStorage.getItem(k));
+    });
+  } catch (e) { /* storage blocked: nothing to migrate */ }
 
-  S.clientId = () => (window.OURFOLIO_CONFIG && OURFOLIO_CONFIG.googleClientId) || localStorage.getItem('ourfolio.clientId') || '';
+  const S =(K.sync = { email: localStorage.getItem('evensquare.gemail') || '' });
+
+  S.clientId = () => (window.EVENSQUARE_CONFIG && EVENSQUARE_CONFIG.googleClientId) || localStorage.getItem('evensquare.clientId') || '';
   S.configured = () => !!S.clientId();
-  S.wasConnected = () => localStorage.getItem('ourfolio.gconnected') === '1';
+  S.wasConnected = () => localStorage.getItem('evensquare.gconnected') === '1';
   S.hasToken = () => !!token && Date.now() < tokenExp - 60000;
 
   function ensureClient() {
@@ -26,10 +35,10 @@
     client.callback = async r => {
       if (r.error) return reject(new Error(r.error_description || r.error));
       token = r.access_token; tokenExp = Date.now() + r.expires_in * 1000;
-      localStorage.setItem('ourfolio.gconnected', '1');
+      localStorage.setItem('evensquare.gconnected', '1');
       try {
         const me = await (await fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: 'Bearer ' + token } })).json();
-        S.email = me.user?.emailAddress || ''; localStorage.setItem('ourfolio.gemail', S.email);
+        S.email = me.user?.emailAddress || ''; localStorage.setItem('evensquare.gemail', S.email);
       } catch (_) {}
       resolve(token);
     };
@@ -39,7 +48,7 @@
 
   S.disconnect = () => {
     if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
-    token = null; tokenExp = 0; localStorage.removeItem('ourfolio.gconnected'); localStorage.removeItem('ourfolio.gemail'); S.email = '';
+    token = null; tokenExp = 0; localStorage.removeItem('evensquare.gconnected'); localStorage.removeItem('evensquare.gemail'); S.email = '';
   };
 
   async function api(path, opts = {}) {
@@ -51,7 +60,7 @@
   }
 
   async function folderId() {
-    const cached = localStorage.getItem('ourfolio.folderId');
+    const cached = localStorage.getItem('evensquare.folderId');
     if (cached) return cached;
     const q = encodeURIComponent(`name='${FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'root' in parents`);
     const res = await (await api(`/drive/v3/files?q=${q}&fields=files(id)`)).json();
@@ -59,13 +68,13 @@
     if (!id) {
       id = (await (await api('/drive/v3/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder' }) })).json()).id;
     }
-    localStorage.setItem('ourfolio.folderId', id);
+    localStorage.setItem('evensquare.folderId', id);
     return id;
   }
 
   async function createFile(space) {
-    const meta = { name: space.personal ? 'Ourfolio – My spending (private).json' : `Ourfolio – ${space.name}.json`, mimeType: 'application/json', parents: [await folderId()], appProperties: { ourfolio: space.personal ? 'personal' : '1', spaceId: space.id } };
-    const boundary = 'ourfolio' + Date.now();
+    const meta = { name: space.personal ? 'EvenSquare – My spending (private).json' : `EvenSquare – ${space.name}.json`, mimeType: 'application/json', parents: [await folderId()], appProperties: { evensquare: space.personal ? 'personal' : '1', spaceId: space.id } };
+    const boundary = 'evensquare' + Date.now();
     const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(K.exportable(space))}\r\n--${boundary}--`;
     const r = await api('/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body });
     return (await r.json()).id;
@@ -89,23 +98,23 @@
 
   // the user's own private file (created on another of their computers)
   S.findPersonal = async () => {
-    const q = encodeURIComponent(`appProperties has { key='ourfolio' and value='personal' } and 'me' in owners and trashed=false`);
+    const q = encodeURIComponent(`appProperties has { key='evensquare' and value='personal' } and 'me' in owners and trashed=false`);
     return ((await (await api(`/drive/v3/files?q=${q}&fields=files(id)`)).json()).files || [])[0]?.id || null;
   };
   S.share = async (fileId, email) => {
-    await api(`/drive/v3/files/${fileId}/permissions?sendNotificationEmail=true&emailMessage=${encodeURIComponent('Join me on Ourfolio to share our finances. Open the app → "Join a space" and sign in with this Google account.')}`, {
+    await api(`/drive/v3/files/${fileId}/permissions?sendNotificationEmail=true&emailMessage=${encodeURIComponent('Join me on EvenSquare to share our finances. Open the app → "Join a space" and sign in with this Google account.')}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'user', role: 'writer', emailAddress: email }),
     });
   };
   S.listShared = async () => {
-    const q = encodeURIComponent(`appProperties has { key='ourfolio' and value='1' } and trashed=false`);
+    const q = encodeURIComponent(`appProperties has { key='evensquare' and value='1' } and trashed=false`);
     return (await (await api(`/drive/v3/files?q=${q}&fields=files(id,name,owners(displayName),modifiedTime)&includeItemsFromAllDrives=true&supportsAllDrives=true`)).json()).files || [];
   };
   S.join = async codeOrLink => {
     const m = String(codeOrLink).match(/[-\w]{25,}/);
-    if (!m) throw new Error('That does not look like a Ourfolio share code.');
+    if (!m) throw new Error('That does not look like an EvenSquare share code.');
     const data = await download(m[0]);
-    if (!data || !data.id || !data.tx) throw new Error('File is not a Ourfolio space.');
+    if (!data || !data.id || !data.tx) throw new Error('File is not an EvenSquare space.');
     return { ...data, driveFileId: m[0] };
   };
 })();

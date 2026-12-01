@@ -1,4 +1,4 @@
-// Ourfolio — bank statement import: parse → clean → categorise
+// EvenSquare — bank statement import: parse → clean → categorise
 (function () {
   'use strict';
   const K = (window.K = window.K || {});

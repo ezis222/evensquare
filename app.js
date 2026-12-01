@@ -1,4 +1,4 @@
-// Ourfolio — app core & UI
+// EvenSquare — app core & UI
 (function () {
   'use strict';
   const K = (window.K = window.K || {});
@@ -54,7 +54,7 @@
   const COLS = ['members', 'categories', 'rules', 'tx'];
 
   // ---------- store ----------
-  const STORE = 'ourfolio.v1', LOCAL = 'ourfolio.local';
+  const STORE = 'evensquare.v1', LOCAL = 'evensquare.local';
   let DB, LOC;
   try { DB = JSON.parse(localStorage.getItem(STORE)) || { spaces: {} }; } catch (_) { DB = { spaces: {} }; }
   try { LOC = JSON.parse(localStorage.getItem(LOCAL)) || {}; } catch (_) { LOC = {}; }
@@ -244,7 +244,7 @@
     return `<div class="onb">
       <img class="logo" src="icon.svg" alt="">
       <h1 style="margin:18px 0 6px">Money, together.</h1>
-      <p class="muted" style="margin:0 0 24px">Ourfolio keeps shared spending simple: add or import expenses, see who owes whom each month, settle up in one tap. Your data stays on your devices and your own Google Drive.</p>
+      <p class="muted" style="margin:0 0 24px">EvenSquare keeps shared spending simple: add or import expenses, see who owes whom each month, settle up in one tap. Your data stays on your devices and your own Google Drive.</p>
       <div class="card stack" style="display:flex;flex-direction:column;gap:16px">
         <label class="field"><span>Space name</span><input class="input" id="onName" value="Our finances" placeholder="e.g. Home, Ski trip, Family"></label>
         <label class="field"><span>Currency</span><select class="input" id="onCur">${CURRENCIES.map(c => `<option>${c}</option>`).join('')}</select></label>
@@ -434,7 +434,7 @@
   function vImport(s) {
     const ms = members(s), multi = ms.length > 1;
     if (!UI.drafts) {
-      return `<div class="page-head"><div><h1>Import statement</h1><div class="sub">Drop a CSV, Excel or PDF export from your bank. Ourfolio cleans it, sorts it into categories and skips duplicates.</div></div></div>
+      return `<div class="page-head"><div><h1>Import statement</h1><div class="sub">Drop a CSV, Excel or PDF export from your bank. EvenSquare cleans it, sorts it into categories and skips duplicates.</div></div></div>
       <label class="drop" id="drop"><input type="file" id="fileIn" multiple accept=".csv,.tsv,.txt,.xls,.xlsx,.xlsm,.ods,.pdf" hidden>
         <div class="big-ic">${icon('upload')}</div><h2>Drop files here</h2><p class="muted" style="margin:6px 0 0">or click to choose · CSV, XLS/XLSX, PDF</p>
         <div class="banks"><span class="tag">Revolut</span><span class="tag">UBS</span><span class="tag">PostFinance</span><span class="tag">Raiffeisen</span><span class="tag">ZKB</span><span class="tag">Any bank</span></div></label>
@@ -509,7 +509,7 @@
         <div class="chips">${cats(s).map(c => `<button class="chip" data-act="editCat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div></div>
 
       <div class="card"><div class="card-h"><h3>Learned rules</h3><span class="muted small">${rules.length}</span></div>
-        ${rules.length ? `<div style="max-height:260px;overflow:auto">${rules.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>“${esc(r.match)}” → ${cat(s, r.category).icon} ${esc(cat(s, r.category).name)}</span><button class="btn icon sm" data-act="delRule" data-id="${r.id}">${icon('x')}</button></div>`).join('')}</div>` : '<p class="muted small" style="margin:0">When you change a category, Ourfolio remembers it for next imports.</p>'}</div>
+        ${rules.length ? `<div style="max-height:260px;overflow:auto">${rules.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>“${esc(r.match)}” → ${cat(s, r.category).icon} ${esc(cat(s, r.category).name)}</span><button class="btn icon sm" data-act="delRule" data-id="${r.id}">${icon('x')}</button></div>`).join('')}</div>` : '<p class="muted small" style="margin:0">When you change a category, EvenSquare remembers it for next imports.</p>'}</div>
 
       <div class="card"><div class="card-h"><h3>Backup & data</h3></div><div class="row">
         <button class="btn" data-act="backup">${icon('download')} Export backup</button><button class="btn" data-act="restoreBackup">${icon('file')} Restore</button>
@@ -518,14 +518,14 @@
     </div>`;
   }
   function syncCard(s) {
-    if (!K.sync.configured()) return `<p class="small muted" style="margin-top:0">Sync uses your own Google Drive. One-time setup by whoever hosts Ourfolio: create an OAuth Client ID (see README) and put it in <code>config.js</code> — or paste it here for this device.</p>
+    if (!K.sync.configured()) return `<p class="small muted" style="margin-top:0">Sync uses your own Google Drive. One-time setup by whoever hosts EvenSquare: create an OAuth Client ID (see README) and put it in <code>config.js</code> — or paste it here for this device.</p>
       <div class="row"><input class="input" id="clientIdIn" placeholder="xxxx.apps.googleusercontent.com" style="flex:1"><button class="btn primary" data-act="saveClientId">Save</button></div>`;
     const on = K.sync.hasToken();
     return `<div style="display:flex;flex-direction:column;gap:12px">
       <div class="row" style="justify-content:space-between"><span>${on ? `<span class="tag good">Connected</span> ${esc(K.sync.email)}` : '<span class="tag">Not connected</span>'}</span>
         <div class="row">${on ? `<button class="btn sm" data-act="syncNow">Sync now</button><button class="btn sm" data-act="disconnect">Disconnect</button>` : `<button class="btn primary sm" data-act="syncNow">${icon('cloud')} Connect Google Drive</button>`}</div></div>
       ${s.driveFileId ? `<div class="field"><span>Invite someone (they get edit access to this space's file)</span><div class="row"><input class="input" id="shareEmail" type="email" placeholder="partner@gmail.com" style="flex:1"><button class="btn" data-act="share" ${on ? '' : 'disabled'}>${icon('share')} Invite</button></div></div>
-        <div class="field"><span>Share code (for “Join a shared space”)</span><div class="row"><input class="input" readonly value="${esc(s.driveFileId)}" style="flex:1;font-size:12px"><button class="btn sm" data-act="copyCode">Copy</button></div></div>` : `<p class="small muted" style="margin:0">Connect to create this space's file in your Drive folder “Ourfolio”.</p>`}
+        <div class="field"><span>Share code (for “Join a shared space”)</span><div class="row"><input class="input" readonly value="${esc(s.driveFileId)}" style="flex:1;font-size:12px"><button class="btn sm" data-act="copyCode">Copy</button></div></div>` : `<p class="small muted" style="margin:0">Connect to create this space's file in your Drive folder “EvenSquare”.</p>`}
       <p class="small muted" style="margin:0">Last sync: ${s.lastSyncedAt ? new Date(s.lastSyncedAt).toLocaleString() : 'never'}${syncSt.msg ? ' · ' + esc(syncSt.msg) : ''}</p></div>`;
   }
 
@@ -650,7 +650,7 @@
     try { files = await K.sync.listShared(); } catch (e) { console.warn(e); }
     const known = new Set(Object.values(DB.spaces).map(s => s.driveFileId));
     const avail = files.filter(f => !known.has(f.id));
-    $('#joinBody').innerHTML = `${avail.length ? avail.map(f => `<button class="btn" style="justify-content:space-between" data-act="joinFile" data-id="${f.id}"><span>${esc(f.name.replace(/^Ourfolio – |\.json$/g, ''))}</span><span class="muted small">${esc(f.owners?.[0]?.displayName || '')}</span></button>`).join('') : '<p class="muted" style="margin:0">No new shared spaces found. Ask the owner to invite your Google account, or paste a share code:</p>'}
+    $('#joinBody').innerHTML = `${avail.length ? avail.map(f => `<button class="btn" style="justify-content:space-between" data-act="joinFile" data-id="${f.id}"><span>${esc(f.name.replace(/^EvenSquare – |\.json$/g, ''))}</span><span class="muted small">${esc(f.owners?.[0]?.displayName || '')}</span></button>`).join('') : '<p class="muted" style="margin:0">No new shared spaces found. Ask the owner to invite your Google account, or paste a share code:</p>'}
       <div class="row"><input class="input" id="joinCode" placeholder="Share code or Drive link" style="flex:1"><button class="btn primary" data-act="joinFile">Join</button></div>`;
   }
   async function joinFile(id) {
@@ -664,7 +664,7 @@
   }
   function openWhoAmI() {
     const s = space();
-    openModal(`<div class="modal-h"><h2>Who are you?</h2></div><p class="muted">So Ourfolio can say “you owe” and pre-fill “paid by” on this device.</p><div class="chips">${members(s).map(m => `<button class="chip" data-act="pickMe" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div>`);
+    openModal(`<div class="modal-h"><h2>Who are you?</h2></div><p class="muted">So EvenSquare can say “you owe” and pre-fill “paid by” on this device.</p><div class="chips">${members(s).map(m => `<button class="chip" data-act="pickMe" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div>`);
   }
 
   // ---------- import flow ----------
@@ -749,15 +749,15 @@
     cDelete: el => { if (!confirm('Delete category? Its transactions move to Other.')) return; const id = el.dataset.id; mutate(s => { const t = Date.now(); s.categories[id] = { ...s.categories[id], deleted: true, updatedAt: t }; Object.values(s.tx).forEach(x => { if (x.category === id) { x.category = 'other'; x.updatedAt = t; } }); }); closeModal(); },
     delRule: el => mutate(s => { s.rules[el.dataset.id] = { ...s.rules[el.dataset.id], deleted: true, updatedAt: Date.now() }; }),
     theme: el => { LOC.theme = el.dataset.v; persistLoc(); applyTheme(); render(); },
-    saveClientId: () => { const v = $('#clientIdIn').value.trim(); if (!/apps\.googleusercontent\.com$/.test(v)) return toast('That does not look like a Client ID'); localStorage.setItem('ourfolio.clientId', v); render(); },
+    saveClientId: () => { const v = $('#clientIdIn').value.trim(); if (!/apps\.googleusercontent\.com$/.test(v)) return toast('That does not look like a Client ID'); localStorage.setItem('evensquare.clientId', v); render(); },
     syncNow: () => syncNow(true),
     disconnect: () => { K.sync.disconnect(); setSync('idle'); render(); },
     share: async () => { const email = $('#shareEmail').value.trim(); if (!/@/.test(email)) return toast('Enter an email'); try { await K.sync.share(space().driveFileId, email); toast('Invite sent to ' + email); $('#shareEmail').value = ''; } catch (e) { toast(e.message); } },
     copyCode: () => { navigator.clipboard.writeText(space().driveFileId); toast('Copied'); },
-    backup: () => { const s = space(); download(`ourfolio-${s.name.replace(/\W+/g, '-')}-${today()}.json`, JSON.stringify(K.exportable(s), null, 1), 'application/json'); },
-    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { const d = JSON.parse(await i.files[0].text()); if (!d.id || !d.tx) throw new Error('Not a Ourfolio backup'); DB.spaces[d.id] = DB.spaces[d.id] ? K.mergeSpaces(DB.spaces[d.id], d).merged : d; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
+    backup: () => { const s = space(); download(`evensquare-${s.name.replace(/\W+/g, '-')}-${today()}.json`, JSON.stringify(K.exportable(s), null, 1), 'application/json'); },
+    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { const d = JSON.parse(await i.files[0].text()); if (!d.id || !d.tx) throw new Error('Not an EvenSquare backup'); DB.spaces[d.id] = DB.spaces[d.id] ? K.mergeSpaces(DB.spaces[d.id], d).merged : d; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
     deleteSpace: () => { const s = space(); if (prompt(`Type the space name to delete it from this device:\n${s.name}`) !== s.name) return; delete DB.spaces[s.id]; LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null; persist(); persistLoc(); render(); toast('Deleted from this device (Drive file kept)'); },
-    exportCsv: () => { const s = space(); const rows = [['Date', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.note || '']); }); download(`ourfolio-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
+    exportCsv: () => { const s = space(); const rows = [['Date', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.note || '']); }); download(`evensquare-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
     cancelImport: () => { UI.drafts = null; render(); },
     doImport,
     bulkSplit: el => { UI.drafts.forEach(d => { if (d.include && d.kind === 'expense') d.split = el.dataset.v; }); render(); },

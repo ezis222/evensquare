@@ -1,6 +1,6 @@
 {
-  "name": "Ourfolio — shared finances",
-  "short_name": "Ourfolio",
+  "name": "EvenSquare — shared finances",
+  "short_name": "EvenSquare",
   "description": "Share expenses with your partner, family or friends. Synced via Google Drive.",
   "start_url": "./index.html",
   "scope": "./",

@@ -20,7 +20,7 @@ Other bits: import bank statements (Revolut, UBS, any CSV/XLSX, PDF best-effort)
 ## Owner setup (one time, already done for the hosted copy)
 Google Cloud project **`evensquare`** (number `26918786480`), owner ezis222:
 - APIs enabled: **Google Drive API**, **Google Picker API**.
-- Google Auth Platform: External, app name EvenSquare, scope `…/auth/drive.file` only (non-sensitive). Status: **Testing** (only listed test users can sign in, max 100).
+- Google Auth Platform: External, app name EvenSquare, scope `…/auth/drive.file` only (non-sensitive). Status: **In production** (any Google account can sign in). Branding: homepage `https://ezis222.github.io/evensquare/`, privacy `…/privacy.html`, authorised domain `ezis222.github.io`, **no logo** (a logo would trigger Google verification). The consent screen names the app by its domain until brand verification.
 - OAuth client **EvenSquare web** (Web application):
   - JavaScript origins: `https://ezis222.github.io`, `http://localhost:8080`
   - Redirect URIs (full-page sign-in on iPhone/iPad home-screen app): `https://ezis222.github.io/evensquare/`, `http://localhost:8080/`
@@ -29,7 +29,7 @@ Google Cloud project **`evensquare`** (number `26918786480`), owner ezis222:
 
 **Adding a domain (e.g. evensquare.app):** add it to the client's JavaScript origins (`https://evensquare.app`) and redirect URIs (`https://evensquare.app/`), and to the API key's websites (`https://evensquare.app/*`).
 
-**Going public (selling):** Google Auth Platform → Branding (homepage, privacy policy URL = `/privacy.html`, logo, verified domain) → Audience → *Publish app*. With only `drive.file` there is no security assessment; brand verification takes a few days.
+**Showing the name/logo "EvenSquare" on Google's consent screen:** verify the domain in Google Search Console, add the logo in Branding, then submit for brand verification (a few days; no security assessment with `drive.file`).
 
 ## Develop
 ```bash

@@ -3,8 +3,9 @@ Updated: 2026-12-01
 ## Goal
 An installable PWA for sharing finances (couples/families/solo). It auto-syncs via Google Drive, imports bank statements (CSV/XLSX/PDF) with cleaning and auto-categories, shows who owes whom per month and in total, and has strong analytics. **It may be sold on Etsy or elsewhere.** Full spec: `PROJECT_PROMPT.md`.
 ## Done (newest first)
+- 2026-12-01: OAuth app **published to production** (Branding: homepage + privacy URLs, no logo). Any Google account can sign in; consent screen shows only drive.file, no unverified warning (verified by probe). Test-user list stayed empty (console Save silently failed) — not needed now.
 - 2026-12-01: **Buyer-ready sync.** Scope `drive` → `drive.file` (non-sensitive). Joining a shared space via Google Picker; invite link `#/join/<fileId>` (also put in the Drive invite email). Full-page OAuth redirect on iPhone/iPad home-screen app. Token kept until expiry. Install-app button (native prompt or per-platform steps). `privacy.html`. SW cache v2.
-- 2026-12-01: **Google Cloud set up** (by Claude in Eddie's Chrome): project `evensquare` (no. 26918786480), Drive + Picker APIs, Auth Platform (External, Testing, test user ezis222@gmail.com, scope drive.file), OAuth client "EvenSquare web", API key "EvenSquare Picker (browser)" (Picker only, site-restricted). Values in `config.js`. Details in README → Owner setup.
+- 2026-12-01: **Google Cloud set up** (by Claude in Eddie's Chrome): project `evensquare` (no. 26918786480), Drive + Picker APIs, Auth Platform (External, scope drive.file; now In production), OAuth client "EvenSquare web", API key "EvenSquare Picker (browser)" (Picker only, site-restricted). Values in `config.js`. Details in README → Owner setup.
 - 2026-12-01: Published: repo https://github.com/ezis222/evensquare (public), GitHub Pages https://ezis222.github.io/evensquare/ from `main` / root.
 - 2026-12-01: Renamed **Ourfolio → EvenSquare** everywhere: UI, title, manifest, Drive folder `EvenSquare`, files `EvenSquare – <space>.json` / `EvenSquare – My spending (private).json`, appProperties key `evensquare`, localStorage `evensquare.*`, `window.EVENSQUARE_CONFIG`, SW cache `evensquare-v1`. sync.js copies old `ourfolio.*` keys to `evensquare.*` on first load (tested). New icon: two overlapping rounded squares.
 - 2026-12-01: Set up in Claude Code at `~/Code/ourfolio`: CLAUDE.md, .gitignore, git repo. Local smoke test passed (create space, add expense, Revolut CSV import incl. reverted/top-up/duplicate handling, all views, mobile layout, 0 console errors).
@@ -18,14 +19,14 @@ An installable PWA for sharing finances (couples/families/solo). It auto-syncs v
 - Name: **EvenSquare** (2026-12-01), picked after screening ~80 names. `evensquare.app` was free on 2026-12-01; `evensquare.com` is taken. No app/company called EvenSquare found. "All square" stays as tagline/UI copy (AllSquare itself: all domains taken + US "ALL SQUARE" mark + Square/Block confusion). Formal trademark check still to do (TMview for EU/CH, USPTO): note "EVEN" alone is a live US mark of Even Responsible Finance (budgeting software).
 - Name chosen: **Ourfolio** (from shortlist: Even Keel, Pennypact, Togetherly). Avoid: Kinfolio, Hearth, Tandem (taken). "Our…" names are crowded (OurSpend, OurBudget, OurWallet), so do a trademark check before selling.
 - Etsy listing idea: "EvenSquare – Couples & Family Shared Finance App · keep it all square".
-- Selling model: one hosted copy + one central OAuth app (Eddie's). Buyers only open the link, install, connect Drive. Scope is `drive.file` (done) → no security assessment; still need brand verification + Publish app before >100 users / non-test users.
+- Selling model: one hosted copy + one central OAuth app (Eddie's, in production). Buyers only open the link, install, connect Drive. Scope `drive.file` → no security assessment. Optional later: brand verification so the consent screen says "EvenSquare" with logo instead of the domain.
 - Vanilla JS, no build. CDN: Chart.js 4.4.4, SheetJS 0.20.3, pdf.js 4.4.168, GIS.
 ## Open questions / blockers
 - Google token expires after ~1h, then "Tap to sync" is needed (optional fix: tiny Cloudflare Worker for refresh tokens).
 - Unverified: Google Picker + pop-up sign-in inside an installed iPhone app (redirect fallback is coded; invite links should be opened in Safari).
 - Drive sync is not yet tested live. localStorage is limited to ~5 MB (move to IndexedDB later).
 ## Next step
-Finish the live sync test (needs Eddie to complete Google's consent pop-up). Register `evensquare.app` (Eddie) → add it as custom domain + to OAuth origins/redirects + API key. Then: test real Revolut/UBS exports, then the selling prep (`drive.file` + Picker, landing page, Etsy listing) and v0.3 features.
+Finish the live sync test: Eddie clicks Connect Google Drive → Continue in his own tab; then Claude checks the Drive file, sync, invite/join (2nd Google account), iPhone. Register `evensquare.app` (Eddie) → add it as custom domain + to OAuth origins/redirects + API key. Then: test real Revolut/UBS exports, then the selling prep (`drive.file` + Picker, landing page, Etsy listing) and v0.3 features.
 ## Session log
 - 2026-12-01: drive.file + Picker rework, invite links, iOS redirect sign-in, install button, privacy page; Google Cloud project/client/key created; README rewritten for users + owner.
 - 2026-12-01: Name research → EvenSquare; full rename + key migration + new icon (branch `rename/evensquare`).

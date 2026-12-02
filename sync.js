@@ -7,7 +7,11 @@
   const SCOPE = 'https://www.googleapis.com/auth/drive.file';
   const FOLDER = 'EvenSquare';
   const CFG = window.EVENSQUARE_CONFIG || {};
-  let token = null, tokenExp = 0, client = null;
+  // Optional token helper (worker/worker.js on Cloudflare). With it, each device signs in once and stays
+  // connected (refresh tokens); without it, Google tokens last ~1 hour and then need a tap.
+  const TS = String(CFG.tokenServer || '').replace(/\/+$/, '');
+  const RT_KEY = 'evensquare.rt';
+  let token = null, tokenExp = 0, client = null, exchanging = null, refreshing = null;
 
   // One-time migration from the old name: copy ourfolio.* keys to evensquare.* (sync.js loads before app.js).
   // folderId is skipped on purpose: the Drive folder is now "EvenSquare", so it gets looked up / created fresh.
@@ -42,6 +46,9 @@
   S.pickerReady = () => !!(CFG.googleApiKey && CFG.googleAppId);
   S.wasConnected = () => localStorage.getItem('evensquare.gconnected') === '1';
   S.hasToken = () => !!token && Date.now() < tokenExp - 60000;
+  S.hasRefresh = () => !!TS && !!localStorage.getItem(RT_KEY);
+  // true when sync can run without a click (valid token now, or one can be fetched silently)
+  S.canSync = () => S.hasToken() || S.hasRefresh();
   S.appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
   // iPhone/iPad home-screen apps can't use Google's sign-in pop-up reliably → full-page redirect there.
@@ -62,11 +69,78 @@
   })();
   if (token && !S.email) fetchEmail();
 
-  function redirectSignIn(back) {
-    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  // ---------- token helper calls ----------
+  async function tokenServer(path, body) {
+    const r = await fetch(TS + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error_description || j.error || 'Sign-in helper error ' + r.status), { status: r.status });
+    return j;
+  }
+  // The result is also kept until app.js picks it up, in case it lands before app.js listens.
+  let lastAuth = null;
+  const authEvent = detail => { lastAuth = detail; window.dispatchEvent(new CustomEvent('evensquare:auth', { detail })); };
+  S.takeAuth = () => { const d = lastAuth; lastAuth = null; return d; };
+  S.ready = () => exchanging || Promise.resolve();
+  // PKCE: a one-time secret proves the code coming back belongs to the sign-in this browser started
+  const rand = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
+  const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+  // Coming back from the code sign-in: ?code=…&state=<nonce>|<hash to return to>  → swap the code for tokens
+  (function readCode() {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('state') || !(q.has('code') || q.has('error'))) return;
+    const [nonce, back] = (q.get('state') || '').split('|');
+    const ok = !!nonce && nonce === localStorage.getItem('evensquare.oauthNonce');
+    localStorage.removeItem('evensquare.oauthNonce');
+    const code = q.get('code'), err = q.get('error'), verifier = sessionStorage.getItem('evensquare.pkce') || localStorage.getItem('evensquare.pkce');
+    sessionStorage.removeItem('evensquare.pkce'); localStorage.removeItem('evensquare.pkce');
+    ['code', 'scope', 'state', 'authuser', 'prompt', 'hd', 'error', 'iss'].forEach(k => q.delete(k));
+    const rest = q.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + (ok && back ? decodeURIComponent(back) : '#/dashboard'));
+    if (!ok || !code || !TS) { sessionStorage.setItem('evensquare.authError', err === 'access_denied' ? 'Google sign-in was cancelled' : 'Google sign-in failed'); return; }
+    exchanging = tokenServer('/exchange', { code, redirect_uri: S.appUrl(), code_verifier: verifier || undefined })
+      .then(async j => { setToken(j.access_token, j.expires_in); if (j.rt) localStorage.setItem(RT_KEY, j.rt); await fetchEmail(); authEvent({ ok: true }); })
+      .catch(e => authEvent({ error: 'Google sign-in failed: ' + e.message }))
+      .finally(() => { exchanging = null; });
+  })();
+
+  // New 1-hour token from the stored (sealed) refresh token. No click needed.
+  function refresh() {
+    return (refreshing ||= (async () => {
+      try {
+        const rt = localStorage.getItem(RT_KEY);
+        const j = await tokenServer('/refresh', { rt });
+        if (localStorage.getItem(RT_KEY) !== rt) throw Object.assign(new Error('Not signed in'), { needsAuth: true }); // disconnected meanwhile
+        setToken(j.access_token, j.expires_in);
+        return token;
+      } catch (e) {
+        // 401 = access was removed (Google account settings, secret rotated): sign in again. Anything else (offline): keep it, retry later.
+        if (e.status === 401) { localStorage.removeItem(RT_KEY); throw Object.assign(new Error('Please connect Google Drive again'), { needsAuth: true }); }
+        throw e;
+      } finally { refreshing = null; }
+    })());
+  }
+  async function ensureToken() {
+    if (exchanging) await exchanging;
+    if (S.hasToken()) return token;
+    if (S.hasRefresh()) return refresh();
+    throw Object.assign(new Error('Not signed in'), { needsAuth: true });
+  }
+
+  async function redirectSignIn(back) {
+    const nonce = rand(12);
     localStorage.setItem('evensquare.oauthNonce', nonce);
-    const q = new URLSearchParams({ client_id: S.clientId(), redirect_uri: S.appUrl(), response_type: 'token', scope: SCOPE, include_granted_scopes: 'true', state: nonce + '|' + encodeURIComponent(back || location.hash || '#/dashboard') });
-    if (!S.wasConnected()) q.set('prompt', 'consent');
+    let challenge = null;
+    if (TS && crypto.subtle) {
+      const verifier = rand(32);
+      // sessionStorage survives the same-tab redirect; localStorage copy covers browsers that drop it
+      sessionStorage.setItem('evensquare.pkce', verifier); localStorage.setItem('evensquare.pkce', verifier);
+      challenge = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+    }
+    const q = new URLSearchParams({ client_id: S.clientId(), redirect_uri: S.appUrl(), response_type: TS ? 'code' : 'token', scope: SCOPE, include_granted_scopes: 'true', state: nonce + '|' + encodeURIComponent(back || location.hash || '#/dashboard') });
+    // code flow: offline access + consent, so Google hands out a refresh token for this device
+    if (TS) { q.set('access_type', 'offline'); q.set('prompt', 'consent'); if (challenge) { q.set('code_challenge', challenge); q.set('code_challenge_method', 'S256'); } }
+    else if (!S.wasConnected()) q.set('prompt', 'consent');
     if (S.email) q.set('login_hint', S.email);
     location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
   }
@@ -77,14 +151,23 @@
     if (!client) client = google.accounts.oauth2.initTokenClient({ client_id: S.clientId(), scope: SCOPE, callback: () => {} });
   }
 
-  // interactive=true must be called from a click (pop-up, or full-page redirect on iPhone/iPad).
+  // interactive=true must be called from a click (pop-up, or full-page redirect).
   // back = route to return to after the redirect (defaults to the current one).
-  S.connect = (interactive, back) => new Promise((resolve, reject) => {
-    if (S.hasToken()) return resolve(token);
-    if (S.useRedirect()) {
-      if (interactive && S.configured()) redirectSignIn(back);
-      return reject(Object.assign(new Error(interactive ? 'Opening Google sign-in…' : 'Not signed in'), { needsAuth: true }));
+  S.connect = async (interactive, back) => {
+    if (exchanging) await exchanging;
+    if (S.hasToken()) return token;
+    if (S.hasRefresh()) {
+      try { return await refresh(); } catch (e) { if (!e.needsAuth || !interactive) throw e; }
     }
+    // With the token helper every device signs in once by full-page redirect (no pop-up blockers);
+    // without it, iPhone/iPad home-screen apps still need the redirect.
+    if (TS || S.useRedirect()) {
+      if (interactive && S.configured()) redirectSignIn(back);
+      throw Object.assign(new Error(interactive ? 'Opening Google sign-in…' : 'Not signed in'), { needsAuth: true });
+    }
+    return popupToken(interactive);
+  };
+  const popupToken = interactive => new Promise((resolve, reject) => {
     try { ensureClient(); } catch (e) { return reject(e); }
     client.callback = async r => {
       if (r.error) return reject(new Error(r.error_description || r.error));
@@ -96,15 +179,23 @@
     client.requestAccessToken({ prompt: interactive && !S.wasConnected() ? 'consent' : '', login_hint: S.email || undefined });
   });
 
+  // Removes EvenSquare's Drive access for this Google account (Google revokes the whole grant, so other devices reconnect too).
   S.disconnect = () => {
-    if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
+    const rt = localStorage.getItem(RT_KEY);
+    if (rt && TS) tokenServer('/revoke', { rt }).catch(() => {});
+    else if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
+    localStorage.removeItem(RT_KEY);
     clearToken(); localStorage.removeItem('evensquare.gconnected'); localStorage.removeItem('evensquare.gemail'); S.email = '';
   };
 
-  async function api(path, opts = {}) {
-    if (!S.hasToken()) throw Object.assign(new Error('Not signed in'), { needsAuth: true });
+  async function api(path, opts = {}, retried = false) {
+    await ensureToken();
     const r = await fetch('https://www.googleapis.com' + path, { ...opts, headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
-    if (r.status === 401) { clearToken(); throw Object.assign(new Error('Session expired'), { needsAuth: true }); }
+    if (r.status === 401) {
+      clearToken();
+      if (!retried && S.hasRefresh()) return api(path, opts, true);
+      throw Object.assign(new Error('Session expired'), { needsAuth: true });
+    }
     if (!r.ok) throw Object.assign(new Error('Drive ' + r.status + ': ' + (await r.text()).slice(0, 160)), { status: r.status });
     return r;
   }
@@ -130,7 +221,8 @@
     const r = await api('/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body });
     return (await r.json()).id;
   }
-  const download = async id => (await api(`/drive/v3/files/${id}?alt=media`)).json();
+  // K.clean (app.js) validates everything that comes from Drive before the app uses it
+  const download = async id => K.clean(await (await api(`/drive/v3/files/${id}?alt=media`)).json());
   const upload = (id, space) => api(`/upload/drive/v3/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(K.exportable(space)) });
 
   // Pull → merge → push if local had something new. Returns merged space.
@@ -189,7 +281,7 @@
   // Resolves to the picked file id, or null if cancelled.
   S.pickSpace = async fileId => {
     if (!S.pickerReady()) throw new Error('File picker not configured (googleApiKey / googleAppId in config.js).');
-    if (!S.hasToken()) throw Object.assign(new Error('Not signed in'), { needsAuth: true });
+    await ensureToken();
     await loadPicker();
     return new Promise(resolve => {
       const P = google.picker;

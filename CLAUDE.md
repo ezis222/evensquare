@@ -7,7 +7,8 @@ Full product spec: `PROJECT_PROMPT.md`. Current state and next step: `STATUS.md`
 ## Tech stack
 - Vanilla JS, HTML, CSS. **No build step, no npm, no framework.**
 - CDN libraries: Chart.js 4.4.4, SheetJS 0.20.3, pdf.js 4.4.168 (lazy-loaded), Google Identity Services.
-- Storage: localStorage (`evensquare.v1` = data, `evensquare.local` = device prefs, other `evensquare.*` keys). ~5 MB limit; IndexedDB planned.
+- Storage: IndexedDB db `evensquare`, store `kv`, key `evensquare.v1` = data (localStorage fallback if IndexedDB is blocked; old localStorage data is merged in on first load). localStorage keeps `evensquare.local` = device prefs, `evensquare.token` / `evensquare.rt` (sealed refresh token) and other small `evensquare.*` keys.
+- Optional sign-in helper `worker/worker.js` (Cloudflare Worker, holds the OAuth client secret, stateless). Enabled by `tokenServer` in `config.js`; without it the app uses 1-hour token sign-in. Setup in README.
 - Service worker cache `evensquare-v1`. Bump it when the shell file list changes.
 - Google OAuth Client ID in `config.js` (`window.EVENSQUARE_CONFIG.googleClientId`) or pasted in Settings.
 
@@ -18,7 +19,8 @@ Full product spec: `PROJECT_PROMPT.md`. Current state and next step: `STATUS.md`
 | `app.js` | Main app: utils, store, model/merge, sync orchestration, routing, views, charts, modals, import flow, actions, boot |
 | `sync.js` | Google Drive sync (`K.sync`): OAuth token, folder `EvenSquare`, read/write space files, sharing |
 | `import.js` | Bank statement parsing, cleaning, merchant detection, auto-categorisation (CH/EU keyword dictionary) |
-| `config.js` | Host config (Google Client ID) |
+| `config.js` | Host config (Google Client ID, Picker key, optional `tokenServer`) |
+| `worker/` | Cloudflare Worker sign-in helper (code exchange + refresh), `wrangler.toml` |
 | `styles.css` | All styles (Fraunces + Inter, warm neutrals, sage accent, light/dark) |
 | `manifest.webmanifest`, `sw.js`, `icon*.{svg,png}` | PWA install + offline |
 

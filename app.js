@@ -51,15 +51,92 @@
     ['travel', 'Travel', '✈️'], ['subscriptions', 'Subscriptions', '🔁'], ['kids', 'Kids & family', '🧸'], ['pets', 'Pets', '🐾'],
     ['gifts', 'Gifts', '🎁'], ['taxes', 'Taxes & fees', '🧾'], ['cash', 'Cash', '💵'], ['other', 'Other', '📦'], ['income', 'Income', '💰'],
   ];
-  const COLS = ['members', 'categories', 'rules', 'tx'];
+  const COLS = ['members', 'categories', 'rules', 'tx', 'recurring'];
 
   // ---------- store ----------
   const STORE = 'evensquare.v1', LOCAL = 'evensquare.local';
-  let DB, LOC;
-  try { DB = JSON.parse(localStorage.getItem(STORE)) || { spaces: {} }; } catch (_) { DB = { spaces: {} }; }
+  // Data (DB) lives in IndexedDB: no ~5 MB cap like localStorage. localStorage is the fallback where IndexedDB
+  // is blocked, and where versions before IndexedDB kept it (moved over on first load, see loadDB at boot).
+  // Device prefs (LOC) stay in localStorage: tiny, and needed synchronously.
+  let DB = { spaces: {} }, LOC, loaded = false, useIDB = typeof indexedDB !== 'undefined', saveQueued = false, writing = false, saving = Promise.resolve();
   try { LOC = JSON.parse(localStorage.getItem(LOCAL)) || {}; } catch (_) { LOC = {}; }
   LOC.me = LOC.me || {};
-  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify(DB)); } catch (e) { toast('Storage full — export a backup'); } };
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('IndexedDB timed out')), ms))]);
+  const IDB = (() => {
+    let dbp = null;
+    const open = () => (dbp ||= withTimeout(new Promise((res, rej) => {
+      const r = indexedDB.open('evensquare', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+      r.onblocked = () => rej(new Error('IndexedDB blocked'));
+    }), 4000).catch(e => { dbp = null; throw e; }));
+    return {
+      get: k => open().then(db => new Promise((res, rej) => { const t = db.transaction('kv', 'readonly'), g = t.objectStore('kv').get(k); t.oncomplete = () => res(g.result); t.onerror = t.onabort = () => rej(t.error); })),
+      // read → change → write in ONE transaction, so another tab can't slip a write in between
+      update: (k, fn) => open().then(db => new Promise((res, rej) => {
+        const t = db.transaction('kv', 'readwrite'), st = t.objectStore('kv'); let out;
+        const g = st.get(k); g.onsuccess = () => { out = fn(g.result); st.put(out.value, k); };
+        t.oncomplete = () => res(out); t.onerror = t.onabort = () => rej(t.error);
+      })),
+    };
+  })();
+  // Several tabs/windows share one store: every write merges with what is stored (record by record, latest edit
+  // wins, deleted spaces stay deleted), and the other tabs are told to merge the result in too.
+  const chan = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('evensquare') : null;
+  function mergeKeep(a, b) {
+    const { merged } = K.mergeSpaces(a, b);
+    merged.driveFileId = a.driveFileId || b.driveFileId; merged.personal = a.personal || b.personal;
+    merged.lastSyncedAt = Math.max(a.lastSyncedAt || 0, b.lastSyncedAt || 0) || undefined;
+    return merged;
+  }
+  // → { value: merged DB, gotNew: stored copy had something this one lacked }
+  function mergeDB(cur, stored) {
+    const removed = { ...(stored && stored.removed || {}), ...(cur.removed || {}) };
+    const out = { ...cur, removed, spaces: {} }; let gotNew = false;
+    const sp = stored && stored.spaces && typeof stored.spaces === 'object' ? stored.spaces : {};
+    for (const id of new Set([...Object.keys(cur.spaces), ...Object.keys(sp)])) {
+      if (removed[id]) { if (cur.spaces[id]) gotNew = true; continue; }
+      const a = cur.spaces[id], b = sp[id];
+      if (!b) out.spaces[id] = a;
+      else if (!a) { try { out.spaces[id] = K.clean(b); gotNew = true; } catch (_) {} }
+      else { out.spaces[id] = mergeKeep(a, b); if (K.mergeSpaces(b, a).localHadNewer) gotNew = true; }
+    }
+    return { value: out, gotNew };
+  }
+  const lsSave = () => { try { localStorage.setItem(STORE, JSON.stringify(DB)); return true; } catch (e) { toast('Storage full — export a backup'); return false; } };
+  // Writes are coalesced: many quick edits → one IndexedDB write of the latest DB.
+  const persist = () => {
+    if (!loaded) return; // never overwrite stored data with the empty placeholder
+    if (!useIDB) return lsSave();
+    if (saveQueued) return;
+    saveQueued = true;
+    saving = saving.then(async () => {
+      saveQueued = false; writing = true;
+      const r = await IDB.update(STORE, stored => mergeDB(DB, stored));
+      writing = false;
+      // merge again with memory: edits made while the write was running must not be dropped
+      if (r.gotNew) { DB = mergeDB(DB, r.value).value; softRender(); } else DB.removed = r.value.removed;
+      if (localStorage.getItem(STORE) !== null) localStorage.removeItem(STORE);
+      chan && chan.postMessage('saved');
+    }).catch(e => { writing = false; console.warn('IndexedDB write failed, using localStorage', e); useIDB = false; lsSave(); toast('Saving on this device in backup mode'); });
+  };
+  // another tab saved → merge its data in (no write back unless we had something newer)
+  chan && (chan.onmessage = () => { if (!loaded || !useIDB) return; IDB.get(STORE).then(v => { if (!v) return; const r = mergeDB(DB, v); if (r.gotNew) { DB = r.value; softRender(); } }).catch(() => {}); });
+  // closing/reloading right after an edit: keep a synchronous copy (merged in on next start, then removed)
+  addEventListener('pagehide', () => { if (loaded && useIDB && (saveQueued || writing)) lsSave(); });
+  const cleanAll = spaces => Object.fromEntries(Object.entries(spaces).flatMap(([k, v]) => { try { return [[k, K.clean(v)]]; } catch (e) { console.warn('Skipped unreadable space', k, e); return []; } }));
+  async function loadDB() {
+    let ls = null, idb = null;
+    const raw = localStorage.getItem(STORE);
+    try { ls = JSON.parse(raw); } catch (_) {}
+    if (raw !== null && !(ls && typeof ls === 'object')) { try { localStorage.setItem(STORE + '.corrupt', raw); } catch (_) {} localStorage.removeItem(STORE); ls = null; setTimeout(() => toast('Some saved data on this device was unreadable (kept a copy)'), 600); }
+    if (useIDB) { try { idb = await IDB.get(STORE); } catch (e) { console.warn('IndexedDB unavailable, using localStorage', e); useIDB = false; } }
+    const base = idb && typeof idb === 'object' ? idb : { spaces: {} };
+    base.spaces = cleanAll(base.spaces && typeof base.spaces === 'object' ? base.spaces : {});
+    // localStorage data (older version, fallback write, or the pagehide copy): merge record by record
+    return ls ? mergeDB(base, ls).value : base;
+  }
   const persistLoc = () => localStorage.setItem(LOCAL, JSON.stringify(LOC));
   const sharedSpace = () => { const x = DB.spaces[LOC.activeId]; return x && !x.personal ? x : null; };
   const space = () => route() === 'mine' && sharedSpace() ? personal(true) : sharedSpace();
@@ -71,7 +148,7 @@
       p = newSpace('My spending', sh ? sh.currency : 'CHF', []);
       p.id = 'personal'; p.personal = true;
       p.members = { me: { id: 'me', name: sh ? mem(sh, meId(sh)).name : 'Me', color: '--s1', order: 0, updatedAt: Date.now() } };
-      DB.spaces.personal = p; persist();
+      DB.spaces.personal = p; if (DB.removed) delete DB.removed.personal; persist();
     }
     return p || null;
   }
@@ -93,10 +170,41 @@
 
   function newSpace(name, currency, names) {
     const t = Date.now();
-    const s = { id: uid(), name, currency, rates: {}, settingsUpdatedAt: t, createdAt: t, members: {}, categories: {}, rules: {}, tx: {}, driveFileId: null };
+    const s = { id: uid(), name, currency, rates: {}, settingsUpdatedAt: t, createdAt: t, members: {}, categories: {}, rules: {}, tx: {}, recurring: {}, driveFileId: null };
     names.forEach((n, i) => { const id = uid(); s.members[id] = { id, name: n, color: MEMBER_VARS[i % 8], order: i, updatedAt: t }; });
     DEFAULT_CATEGORIES.forEach(([id, name, icon], i) => { s.categories[id] = { id, name, icon, order: i, updatedAt: t }; });
     return s;
+  }
+
+  // ---------- recurring ----------
+  // A rule {every, start, amount, …} is never advanced or rewritten: occurrence n is computed from the start date.
+  // Each occurrence gets the fixed id rec-<rule>-<date> and updatedAt = its own date, so two devices create the
+  // identical record, and a deletion (always made later) wins the merge instead of being re-created.
+  const REPEATS = [['', 'Never'], ['week', 'Weekly'], ['month', 'Monthly'], ['year', 'Yearly']];
+  function occurrence(r, n) {
+    const [y, m, d] = r.start.split('-').map(Number);
+    if (r.every === 'week') { const x = new Date(y, m - 1, d + 7 * n, 12); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; }
+    const k = m - 1 + (r.every === 'year' ? 12 * n : n), yy = y + Math.floor(k / 12), mm = k % 12 + 1;
+    return `${yy}-${pad(mm)}-${pad(Math.min(d, new Date(yy, mm, 0).getDate()))}`;
+  }
+  const nextOccurrence = r => { const t = today(); for (let n = 0; n < 3000; n++) { const d = occurrence(r, n); if (d > t) return d; } return null; };
+  function runRecurring() {
+    let made = 0; const t = today();
+    for (const s of Object.values(DB.spaces)) {
+      for (const r of Object.values(s.recurring || {})) {
+        if (r.deleted || r.paused || !r.start || !r.every) continue;
+        for (let n = 0, day = occurrence(r, 0); day <= t && n < 3000; day = occurrence(r, ++n)) {
+          const id = 'rec-' + r.id + '-' + day;
+          if (s.tx[id]) continue;
+          const at = Date.parse(day + 'T00:00:00Z');
+          s.tx[id] = { id, kind: r.kind, date: day, amount: r.amount, merchant: r.merchant, desc: r.merchant, currency: s.currency, origAmount: null, origCurrency: null, category: r.category,
+            paidBy: r.paidBy, toMember: null, split: r.split || null, note: r.note || '', source: 'recurring', hash: K.txHash(day, r.amount, r.merchant), createdAt: at, updatedAt: at };
+          made++;
+        }
+      }
+    }
+    if (made) persist();
+    return made;
   }
 
   // ---------- model ----------
@@ -165,23 +273,72 @@
   };
   K.exportable = s => { const { lastSyncedAt, ...rest } = s; return rest; };
 
+  // Data from outside this device (Drive file, shared space, backup, old local data) is validated before use:
+  // ids, dates, currencies and colours end up in HTML attributes/CSS, so a tampered file must not carry markup.
+  const RX = { id: /^[\w.:-]{1,80}$/, day: /^\d{4}-\d{2}-\d{2}$/, cur: /^[A-Z]{3}$/, color: /^--[a-z0-9-]{1,12}$/, file: /^[-\w]{10,128}$/ };
+  const KINDS = ['expense', 'income', 'transfer'], MODES = ['equal', 'shares', 'exact', 'personal'];
+  K.clean = s => {
+    if (!s || typeof s !== 'object' || !RX.id.test(String(s.id)) || !s.tx || typeof s.tx !== 'object') throw new Error('Not an EvenSquare space');
+    const str = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : '');
+    const num = v => (v === null || v === undefined || v === '' ? v : Number.isFinite(+v) ? +v : 0);
+    const idOr = v => (v != null && RX.id.test(String(v)) ? String(v) : null);
+    const coll = (o, fix) => {
+      const r = {};
+      for (const [k, v] of Object.entries(o && typeof o === 'object' ? o : {})) {
+        if (!RX.id.test(k) || !v || typeof v !== 'object') continue;
+        const x = v.deleted ? { id: k, deleted: true, updatedAt: num(v.updatedAt) || 0 } : fix({ ...v, id: k, updatedAt: num(v.updatedAt) || 0 });
+        if (x) r[k] = x;
+      }
+      return r;
+    };
+    const out = { ...s, id: String(s.id), name: str(s.name, 80) || 'Space', currency: RX.cur.test(s.currency) ? s.currency : 'CHF', rates: {} };
+    for (const [c, v] of Object.entries(s.rates && typeof s.rates === 'object' ? s.rates : {})) if (RX.cur.test(c) && Number.isFinite(+v)) out.rates[c] = +v;
+    if (out.driveFileId != null && !RX.file.test(String(out.driveFileId))) out.driveFileId = null;
+    out.members = coll(s.members, m => ({ ...m, name: str(m.name, 60) || '?', color: RX.color.test(m.color) ? m.color : '--s1', order: num(m.order) || 0 }));
+    out.categories = coll(s.categories, c => ({ ...c, name: str(c.name, 60) || 'Other', icon: str(c.icon, 8).replace(/[<>&"'`]/g, ''), order: num(c.order) || 0 }));
+    out.rules = coll(s.rules, r => ({ ...r, match: str(r.match, 120), category: idOr(r.category) }));
+    const cleanSplit = sp => sp && typeof sp === 'object' ? { mode: MODES.includes(sp.mode) ? sp.mode : 'equal', members: (Array.isArray(sp.members) ? sp.members : []).filter(x => RX.id.test(String(x))).map(String),
+      parts: Object.fromEntries(Object.entries(sp.parts && typeof sp.parts === 'object' ? sp.parts : {}).filter(([k, v]) => RX.id.test(k) && Number.isFinite(+v)).map(([k, v]) => [k, +v])) } : null;
+    out.recurring = coll(s.recurring, r => !RX.day.test(r.start) || !['week', 'month', 'year'].includes(r.every) || !['expense', 'income'].includes(r.kind) ? null
+      : { ...r, amount: num(r.amount) || 0, merchant: str(r.merchant), note: str(r.note, 1000), category: idOr(r.category), paidBy: idOr(r.paidBy), split: cleanSplit(r.split), paused: !!r.paused });
+    out.tx = coll(s.tx, t => {
+      if (!RX.day.test(t.date) || !KINDS.includes(t.kind)) return null;
+      return {
+        ...t, amount: num(t.amount) || 0, merchant: str(t.merchant), desc: str(t.desc), note: str(t.note, 1000), source: str(t.source, 20), hash: str(t.hash, 120),
+        currency: RX.cur.test(t.currency) ? t.currency : out.currency,
+        origAmount: t.origAmount == null ? null : num(t.origAmount), origCurrency: RX.cur.test(t.origCurrency) ? t.origCurrency : null,
+        category: idOr(t.category), paidBy: idOr(t.paidBy), toMember: idOr(t.toMember), fromSpace: t.fromSpace == null ? undefined : idOr(t.fromSpace) || undefined,
+        split: cleanSplit(t.split),
+        createdAt: num(t.createdAt) || 0,
+      };
+    });
+    return out;
+  };
+
   // ---------- sync orchestration ----------
   let syncTimer = null, syncSt = { st: 'off', msg: '' };
   function setSync(st, msg = '') { syncSt = { st, msg }; renderPill(); }
   function scheduleSync(delay = 2500) {
     const s = space();
-    if (!s || !K.sync.configured() || !K.sync.hasToken()) { renderPill(); return; }
+    if (!s || !K.sync.configured() || !K.sync.canSync()) { renderPill(); return; }
     clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), delay);
   }
-  async function syncNow(interactive) {
+  // one sync at a time: overlapping runs could each create a Drive file for a new space
+  let syncRun = null;
+  function syncNow(interactive) {
+    if (syncRun) return syncRun;
+    return (syncRun = runSync(interactive).finally(() => { syncRun = null; }));
+  }
+  async function runSync(interactive) {
     if (!sharedSpace()) return;
     if (!K.sync.configured()) { if (interactive) { location.hash = '#/settings'; toast('Add your Google Client ID first'); } return; }
     try {
-      if (!K.sync.hasToken()) { if (!interactive) return setSync('idle'); await K.sync.connect(true); }
+      if (!K.sync.hasToken()) { if (!interactive && !K.sync.canSync()) return setSync('idle'); await K.sync.connect(interactive); }
       setSync('busy');
       let again = false;
       for (const id of Object.keys(DB.spaces)) {
         let s = DB.spaces[id];
+        if (s.demo) continue; // sample data never leaves the device
         if (s.personal && !s.driveFileId) { const f = await K.sync.findPersonal(); if (f) s = { ...s, driveFileId: f }; }
         const res = await K.sync.syncSpace(s);
         const cur = DB.spaces[id] || s;
@@ -189,6 +346,7 @@
         merged.driveFileId = res.driveFileId; merged.lastSyncedAt = res.lastSyncedAt; merged.personal = cur.personal || res.personal;
         DB.spaces[id] = merged; if (localHadNewer) again = true;
       }
+      if (runRecurring()) again = true;
       persist(); setSync('ok');
       if (again) scheduleSync(1000);
       softRender();
@@ -200,7 +358,7 @@
     if (!K.sync.configured()) { txt = 'Local only · set up sync'; }
     else if (syncSt.st === 'busy') { dot = 'busy'; txt = 'Syncing…'; }
     else if (syncSt.st === 'err') { dot = 'err'; txt = 'Sync error · retry'; }
-    else if (K.sync.hasToken()) { dot = 'ok'; txt = s && s.lastSyncedAt ? 'Synced ' + new Date(s.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Connected'; }
+    else if (K.sync.canSync()) { dot = 'ok'; txt = s && s.lastSyncedAt ? 'Synced ' + new Date(s.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Connected'; }
     else { txt = K.sync.wasConnected() ? 'Tap to sync with Drive' : 'Connect Google Drive'; }
     p.innerHTML = `<span class="dot ${dot}"></span>${icon('cloud')}<span>${esc(txt)}</span>`;
     p.title = syncSt.msg || '';
@@ -247,7 +405,8 @@
     return `<div class="onb">
       <img class="logo" src="icon.svg" alt="">
       <h1 style="margin:18px 0 6px">Money, together.</h1>
-      <p class="muted" style="margin:0 0 24px">EvenSquare keeps shared spending simple: add or import expenses, see who owes whom each month, settle up in one tap. Your data stays on your devices and your own Google Drive.</p>
+      <p class="muted" style="margin:0 0 14px">EvenSquare keeps shared spending simple: add or import expenses, see who owes whom each month, settle up in one tap. Your data stays on your devices and your own Google Drive.</p>
+      <div class="promise"><span>No account</span><span>No subscription</span><span>No limits</span><span>No ads</span></div>
       <div class="card stack" style="display:flex;flex-direction:column;gap:16px">
         <label class="field"><span>Space name</span><input class="input" id="onName" value="Our finances" placeholder="e.g. Home, Ski trip, Family"></label>
         <label class="field"><span>Currency</span><select class="input" id="onCur">${CURRENCIES.map(c => `<option>${c}</option>`).join('')}</select></label>
@@ -261,6 +420,7 @@
         <button class="btn primary" data-act="onCreate">Create space ${icon('arrow')}</button>
       </div>
       <div class="row" style="justify-content:center;margin-top:18px;gap:8px">
+        <button class="btn" data-act="demo">✨ Try with sample data</button>
         <button class="btn" data-act="joinSpace">${icon('share')} Join a shared space</button>
         <button class="btn" data-act="restoreBackup">${icon('file')} Restore backup</button>
         ${K.sync.standalone() ? '' : `<button class="btn" data-act="install">${icon('download')} Install app</button>`}
@@ -288,7 +448,7 @@
     const monthDebts = settleUp(balances(s, monthTx.filter(t => t.kind === 'expense')));
 
     const hero = !multi
-      ? `<div class="label">${monthLabel(viewMonth)}</div><div class="big">${fmt(total)} spent</div><div style="opacity:.8">${income ? fmt(income) + ' income · ' : ''}${exp.length} expenses</div>`
+      ? `<div class="label">${monthLabel(viewMonth)}</div><div class="big">${fmt(total)} spent</div><div style="opacity:.8">${income ? fmt(income) + ' income · ' : ''}${exp.length} expense${exp.length === 1 ? '' : 's'}</div>`
       : debts.length
         ? `<div class="label">Overall balance</div><div class="debts">${debts.map(d => `<div class="big" style="font-size:${debts.length > 1 ? 24 : 34}px">${debtText(s, d)} <span class="num">${fmt(d.amount)}</span></div>`).join('')}</div>
            <div class="row" style="margin-top:14px"><a class="btn sm" href="#/settle">Settle up ${icon('arrow')}</a></div>`
@@ -299,7 +459,8 @@
     const maxPS = Math.max(1, ...paidRows.map(r => Math.max(r.paid, r.share)));
 
     return `
-      <div class="page-head"><div><h1>${esc(s.name)}</h1><div class="sub">${ms.map(m => esc(m.name)).join(' · ')}</div></div>${monthSwitch()}</div>
+      ${s.demo ? `<div class="card demo-bar"><div><b>You’re exploring sample data.</b> <span class="muted">Click around, add or delete anything. Nothing here is synced.</span></div><div class="row"><button class="btn sm" data-act="demoDelete">Remove sample</button><button class="btn sm primary" data-act="demoLeave">Start my own space ${icon('arrow')}</button></div></div>` : ''}
+      <div class="page-head"><div><h1>${esc(s.name)}</h1><div class="sub">${ms.map(m => esc(m.name)).join(' · ')}</div></div><div class="row"><button class="btn sm" data-act="summary" title="Monthly summary" aria-label="Monthly summary">${icon('file')}<span class="hide-m">Monthly summary</span></button>${monthSwitch()}</div></div>
       <div class="grid g-3-2" style="margin-bottom:16px">
         <div class="card hero">${hero}</div>
         <div class="card">
@@ -435,8 +596,11 @@
       <div class="card">${list.length ? `<div class="tx-list">${Object.entries(groups).map(([d, ts]) => `<div class="tx-day">${dayLabel(d)}</div>${ts.map(t => txRow(s, t)).join('')}`).join('')}</div>${list.length > 600 ? '<p class="muted small">Showing first 600 — narrow the filters.</p>' : ''}` : emptyState('🔍', txs(s).length ? 'No matches.' : 'No transactions yet.', !txs(s).length)}</div>`;
   }
 
+  const DRAFT_PAGE = 200; // review table renders in pages: 10 000 rows with a select each would freeze the page
   function vImport(s) {
     const ms = members(s), multi = ms.length > 1;
+    if (UI.importBusy) return `<div class="page-head"><div><h1>Import statement</h1></div></div>
+      <div class="drop busy" aria-live="polite"><div class="spinner"></div><h2>${esc(UI.importBusy)}</h2><p class="muted" style="margin:6px 0 0">Everything happens on this device. Big files take a few seconds.</p></div>`;
     if (!UI.drafts) {
       return `<div class="page-head"><div><h1>Import statement</h1><div class="sub">Drop a CSV, Excel or PDF export from your bank. EvenSquare cleans it, sorts it into categories and skips duplicates.</div></div></div>
       <label class="drop" id="drop"><input type="file" id="fileIn" multiple accept=".csv,.tsv,.txt,.xls,.xlsx,.xlsm,.ods,.pdf" hidden>
@@ -463,13 +627,14 @@
         ${foreign.map(c => `<label class="field"><span>1 ${c} = ? ${s.currency}</span><input class="input rate-in" data-cur="${c}" type="number" step="0.0001" value="${s.rates?.[c] || ''}" placeholder="rate" style="width:120px"></label>`).join('')}
       </div></div>
       <div class="card" style="padding:8px"><div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th>Date</th><th>Merchant</th><th class="r">Amount</th><th>Category</th>${multi ? '<th>Split</th>' : ''}<th></th></tr></thead><tbody>
-      ${d.map((x, i) => `<tr class="${x.include ? '' : 'off'}"><td><input type="checkbox" data-i="${i}" class="d-inc" ${x.include ? 'checked' : ''}></td><td class="num small" style="white-space:nowrap">${x.date}</td>
+      ${d.slice(0, UI.draftShow || DRAFT_PAGE).map((x, i) => `<tr class="${x.include ? '' : 'off'}"><td><input type="checkbox" data-i="${i}" class="d-inc" ${x.include ? 'checked' : ''}></td><td class="num small" style="white-space:nowrap">${x.date}</td>
         <td style="min-width:180px"><input class="input d-merch" data-i="${i}" value="${esc(x.merchant)}" title="${esc(x.desc)}"></td>
         <td class="r ${x.kind === 'income' ? 'good' : ''}" style="white-space:nowrap">${x.kind === 'income' ? '+' : ''}${fmt(x.amount, x.currency || s.currency)}</td>
         <td><select class="input d-cat" data-i="${i}">${cats(s).map(c => `<option value="${c.id}" ${x.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select></td>
         ${multi ? `<td><select class="input d-split" data-i="${i}" ${x.kind === 'income' ? 'disabled' : ''}><option value="equal" ${x.split === 'equal' ? 'selected' : ''}>Shared</option><option value="personal" ${x.split === 'personal' ? 'selected' : ''}>Personal 🔒</option></select></td>` : ''}
         <td>${x.dup ? '<span class="tag warn">Duplicate</span>' : ''}${x.internal ? '<span class="tag">Transfer</span>' : ''}${x.kind === 'income' ? '<span class="tag good">In</span>' : ''}</td></tr>`).join('')}
-      </tbody></table></div></div>`;
+      </tbody></table></div>
+      ${d.length > (UI.draftShow || DRAFT_PAGE) ? `<div class="row" style="justify-content:center;padding:14px"><span class="muted small">Showing ${(UI.draftShow || DRAFT_PAGE).toLocaleString()} of ${d.length.toLocaleString()} rows · the rest are imported too as ticked</span><button class="btn sm" data-act="draftMore">Show ${Math.min(DRAFT_PAGE, d.length - (UI.draftShow || DRAFT_PAGE))} more</button></div>` : ''}</div>`;
   }
 
   function vSettle(s) {
@@ -515,16 +680,29 @@
       <div class="card"><div class="card-h"><h3>Learned rules</h3><span class="muted small">${rules.length}</span></div>
         ${rules.length ? `<div style="max-height:260px;overflow:auto">${rules.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>“${esc(r.match)}” → ${cat(s, r.category).icon} ${esc(cat(s, r.category).name)}</span><button class="btn icon sm" data-act="delRule" data-id="${r.id}">${icon('x')}</button></div>`).join('')}</div>` : '<p class="muted small" style="margin:0">When you change a category, EvenSquare remembers it for next imports.</p>'}</div>
 
+      <div class="card"><div class="card-h"><h3>Recurring</h3><button class="btn sm" data-act="add">${icon('plus')} Add</button></div>${recurringList(s)}</div>
+
       <div class="card"><div class="card-h"><h3>Backup & data</h3></div><div class="row">
         <button class="btn" data-act="backup">${icon('download')} Export backup</button><button class="btn" data-act="restoreBackup">${icon('file')} Restore</button>
         <button class="btn danger" data-act="deleteSpace">${icon('trash')} Delete space</button></div>
         <div class="row" style="margin-top:10px;justify-content:space-between">${K.sync.standalone() ? '<span class="muted small">Installed as an app ✓</span>' : `<button class="btn sm" data-act="install">${icon('download')} Install app</button>`}<a class="muted small" href="privacy.html">Privacy</a></div></div>
     </div>`;
   }
+  function recurringList(s) {
+    const rows = [s, personal()].filter(Boolean).flatMap(sp => Object.values(sp.recurring || {}).filter(r => !r.deleted).map(r => ({ sp, r })))
+      .sort((a, b) => (a.r.paused - b.r.paused) || a.r.merchant.localeCompare(b.r.merchant));
+    if (!rows.length) return '<p class="muted small" style="margin:0">Rent, subscriptions, salary… Add an expense and choose <b>Repeat</b>: EvenSquare adds it for you each week, month or year.</p>';
+    const every = { week: 'weekly', month: 'monthly', year: 'yearly' };
+    return `<div class="rec-list">${rows.map(({ sp, r }) => { const c = cat(sp, r.category); const nx = nextOccurrence(r);
+      return `<div class="rec ${r.paused ? 'off' : ''}"><div class="ic">${c.icon}</div><div style="min-width:0"><div class="t">${esc(r.merchant || c.name)}${sp.personal ? ' <span class="tag">🔒 Mine</span>' : ''}</div>
+        <div class="m">${fmt(r.amount, sp.currency)} · ${every[r.every]} · ${r.paused ? 'paused' : nx ? 'next ' + dayLabel(nx) : ''}</div></div>
+        <div class="row" style="gap:6px"><button class="btn sm" data-act="recPause" data-sp="${esc(sp.id)}" data-id="${esc(r.id)}">${r.paused ? 'Resume' : 'Pause'}</button><button class="btn icon sm danger" data-act="recDel" data-sp="${esc(sp.id)}" data-id="${esc(r.id)}" aria-label="Stop">${icon('trash')}</button></div></div>`; }).join('')}</div>`;
+  }
   function syncCard(s) {
+    if (s.demo) return '<p class="small muted" style="margin:0">This is a sample space. It stays on this device and is never synced.</p>';
     if (!K.sync.configured()) return `<p class="small muted" style="margin-top:0">Sync uses your own Google Drive. One-time setup by whoever hosts EvenSquare: create an OAuth Client ID (see README) and put it in <code>config.js</code> — or paste it here for this device.</p>
       <div class="row"><input class="input" id="clientIdIn" placeholder="xxxx.apps.googleusercontent.com" style="flex:1"><button class="btn primary" data-act="saveClientId">Save</button></div>`;
-    const on = K.sync.hasToken();
+    const on = K.sync.canSync();
     return `<div style="display:flex;flex-direction:column;gap:12px">
       <div class="row" style="justify-content:space-between"><span>${on ? `<span class="tag good">Connected</span> ${esc(K.sync.email)}` : '<span class="tag">Not connected</span>'}</span>
         <div class="row">${on ? `<button class="btn sm" data-act="syncNow">Sync now</button><button class="btn sm" data-act="disconnect">Disconnect</button>` : `<button class="btn primary sm" data-act="syncNow">${icon('cloud')} Connect Google Drive</button>`}</div></div>
@@ -537,7 +715,7 @@
   function drawCharts(s) {
     if (!window.Chart) return;
     const ink2 = cssVar('--ink-2'), grid = cssVar('--grid'), surface = cssVar('--surface');
-    Chart.defaults.font.family = 'Inter, system-ui, sans-serif'; Chart.defaults.color = ink2;
+    Chart.defaults.font.family = "Geist, Inter, system-ui, sans-serif"; Chart.defaults.color = ink2;
     const ms = members(s), all = txs(s), multi = ms.length > 1;
     const months = Array.from({ length: 12 }, (_, i) => shiftMonth(viewMonth, i - 11));
     const tip = { backgroundColor: cssVar('--ink'), titleColor: cssVar('--bg'), bodyColor: cssVar('--bg'), padding: 10, cornerRadius: 8, displayColors: true, boxPadding: 4, callbacks: { label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y)}` } };
@@ -562,12 +740,23 @@
   }
 
   // ---------- modals ----------
+  let modalDirty = false; // something typed in a modal that is not a transaction form
   function openModal(html, wide) {
+    if (!$('#modalRoot').children.length) modalDirty = false;
     $('#modalRoot').innerHTML = `<div class="modal-bg" data-act="closeBg"><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div></div>`;
     const f = $('#modalRoot [autofocus]'); if (f) setTimeout(() => f.focus(), 30);
   }
-  const closeModal = () => { $('#modalRoot').innerHTML = ''; };
+  const closeModal = () => { $('#modalRoot').innerHTML = ''; UI.joinId = undefined; modalDirty = false; };
   let ED = null; // tx being edited
+  // Unsaved input is never dropped silently: X, Esc, backdrop, back button and leaving the page ask first.
+  const txSnap = e => JSON.stringify([e.kind, e.amount, e.merchant, e.date, e.note || '', e.category, e.paidBy, e.toMember, e.split, e.repeat || '']);
+  function modalHasEdits() {
+    if (!$('#modalRoot').children.length) return false;
+    if (ED && $('#tAmt')) { readTxForm(); return txSnap(ED) !== ED._snap; }
+    return modalDirty;
+  }
+  const DISCARD = 'Discard what you typed?';
+  function requestClose() { if (!modalHasEdits() || confirm(DISCARD)) closeModal(); }
 
   function openTx(t, preset = {}) {
     const s = space(), ms = members(s), me = meId(s);
@@ -576,7 +765,7 @@
     if (!ED.split.members || !ED.split.members.length) ED.split.members = ms.map(m => m.id);
     ED.split.parts = ED.split.parts || {};
     ED._origCat = ED.category;
-    drawTx();
+    drawTx(); readTxForm(); ED._snap = txSnap(ED);
   }
   function drawTx() {
     const s = space(), ms = members(s), multi = ms.length > 1, e = ED;
@@ -603,8 +792,9 @@
         ${multi ? `<div class="field"><span>${e.kind === 'transfer' ? 'From' : e.kind === 'income' ? 'Received by' : 'Paid by'}</span><div class="chips">${ms.map(m => `<button class="chip ${e.paidBy === m.id ? 'on' : ''}" data-act="tPayer" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
         ${e.kind === 'transfer' ? `<div class="field"><span>To</span><div class="chips">${ms.filter(m => m.id !== e.paidBy).map(m => `<button class="chip ${e.toMember === m.id ? 'on' : ''}" data-act="tTo" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
         ${e.kind === 'expense' && multi ? `<div class="field"><span>Split</span><div class="seg" style="align-self:flex-start;flex-wrap:wrap">${[['equal', 'Equally'], ['shares', 'By shares'], ['exact', 'Exact'], ['personal', 'Personal']].map(([k, l]) => `<button data-act="tSplit" data-v="${k}" class="${sp.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>${splitBody}</div>` : ''}
+        ${!e.id && e.kind !== 'transfer' ? `<div class="field"><span>Repeat</span><div class="seg" style="align-self:flex-start">${REPEATS.map(([k, l]) => `<button data-act="tRepeat" data-v="${k}" class="${(e.repeat || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>${e.repeat ? `<div class="muted small">Added automatically every ${e.repeat} from this date. Manage in Settings → Recurring.</div>` : ''}</div>` : ''}
         <textarea class="input" id="tNote" rows="2" placeholder="Note (optional)">${esc(e.note || '')}</textarea>
-        <div class="row" style="justify-content:space-between">${e.id ? `<button class="btn danger" data-act="tDelete">${icon('trash')} Delete</button>` : '<span></span>'}<div class="row"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="tSave">${icon('check')} Save</button></div></div>
+        <div class="row" style="justify-content:space-between">${e.id ? `<button class="btn danger" data-act="tDelete">${icon('trash')} Delete</button>` : '<span></span>'}<div class="row"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="tSave">${icon('check')} Save</button></div></div>
       </div>`);
   }
   function readTxForm() {
@@ -622,15 +812,21 @@
     if (e.kind === 'expense' && e.split.mode === 'equal' && !e.split.members.length) return toast('Pick who shares this');
     if (e.kind === 'expense' && e.split.mode === 'exact' && Math.abs(sum(members(s), m => +e.split.parts[m.id] || 0) - amt) > 0.009) return toast('Exact amounts must add up to the total');
     const t = Date.now();
-    const rec = { id: e.id || uid(), kind: e.kind, date: e.date, amount: amt, merchant: e.merchant, desc: e.desc || e.merchant, currency: s.currency, origAmount: e.origAmount, origCurrency: e.origCurrency,
+    const rid = !e.id && e.repeat && e.kind !== 'transfer' ? uid() : null; // first occurrence carries the rule's fixed id
+    const rec = { id: e.id || (rid ? 'rec-' + rid + '-' + e.date : uid()), kind: e.kind, date: e.date, amount: amt, merchant: e.merchant, desc: e.desc || e.merchant, currency: s.currency, origAmount: e.origAmount, origCurrency: e.origCurrency,
       category: e.kind === 'transfer' ? null : e.category, paidBy: e.paidBy, toMember: e.kind === 'transfer' ? e.toMember : null, split: e.kind === 'expense' ? e.split : null, note: e.note, source: e.source || 'manual', hash: K.txHash(e.date, amt, e.merchant), createdAt: e.createdAt || t, updatedAt: t };
     let toPersonal = false;
     mutate(s => {
       s.tx[rec.id] = rec;
       if (!s.personal && rec.kind === 'expense' && rec.split?.mode === 'personal' && rec.paidBy === meId(s)) { moveToPersonal(s, rec.id); toPersonal = true; }
       if (e.id && e.kind !== 'transfer' && e.category !== e._origCat && e.merchant && e.merchant.length >= 3) learnRule(s, e.merchant, e.category);
+      if (rid) {
+        const home = toPersonal ? personal(true) : s, x = home.tx[rec.id];
+        (home.recurring ||= {})[rid] = { id: rid, kind: rec.kind, every: e.repeat, start: rec.date, amount: rec.amount, merchant: rec.merchant, category: rec.category, paidBy: x.paidBy, split: x.split, note: rec.note, updatedAt: t };
+      }
     });
-    closeModal(); toast(toPersonal ? 'Saved to My spending 🔒' : e.id ? 'Saved' : 'Added ✓');
+    if (rid && runRecurring()) render();
+    closeModal(); toast(toPersonal ? 'Saved to My spending 🔒' : rid ? `Added ✓ · repeats ${e.repeat === 'week' ? 'weekly' : e.repeat + 'ly'}` : e.id ? 'Saved' : 'Added ✓');
   }
   function learnRule(s, merchant, category) {
     const match = merchant.toLowerCase().trim();
@@ -644,6 +840,62 @@
     openModal(`<div class="modal-h"><h2>${isNew ? 'New' : 'Edit'} category</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>
       <div class="stack"><div class="row"><input class="input" id="cIcon" value="${esc(c.icon)}" style="width:70px;text-align:center;font-size:20px" maxlength="4"><input class="input" id="cName" value="${esc(c.name)}" placeholder="Name" style="flex:1" autofocus></div>
       <div class="row" style="justify-content:space-between">${!isNew && !['other', 'income'].includes(c.id) ? `<button class="btn danger" data-act="cDelete" data-id="${c.id}">${icon('trash')} Delete</button>` : '<span></span>'}<button class="btn primary" data-act="cSave" data-id="${c.id || ''}">Save</button></div></div>`);
+  }
+
+  // Monthly summary: one page to print / save as PDF, or copy as text for a chat message
+  function openSummary() {
+    const s = sharedSpace(); if (!s) return;
+    const all = txs(s), ms = members(s), multi = ms.length > 1, mk = viewMonth;
+    const monthTx = all.filter(t => t.date.startsWith(mk)), exp = monthTx.filter(t => t.kind === 'expense');
+    const total = sum(exp, 'amount'), income = sum(monthTx.filter(t => t.kind === 'income'), 'amount');
+    const prev = sum(all.filter(t => t.kind === 'expense' && t.date.startsWith(shiftMonth(mk, -1))), 'amount');
+    const byCat = {}; exp.forEach(t => byCat[t.category] = (byCat[t.category] || 0) + t.amount);
+    const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+    const people = ms.map(m => ({ m, paid: sum(exp.filter(t => t.paidBy === m.id), 'amount'), share: sum(exp, t => shares(s, t)[m.id] || 0) }));
+    const monthDebts = settleUp(balances(s, exp)), overall = settleUp(balances(s, all));
+    const biggest = [...exp].sort((a, b) => b.amount - a.amount).slice(0, 5);
+    const plain = d => `${mem(s, d.from).name} → ${mem(s, d.to).name}: ${fmt(d.amount)}`;
+    const pct = v => total ? Math.round(v / total * 100) + '%' : '';
+    UI.sumText = [`${s.name} · ${monthLabel(mk)}`, `Spent: ${fmt(total)} (${exp.length} expenses)${prev ? ` · ${total >= prev ? '+' : '−'}${Math.abs(Math.round((total - prev) / prev * 100))}% vs last month` : ''}`, income ? `Income: ${fmt(income)}` : '',
+      '', 'By category:', ...catRows.map(([c, v]) => `  ${cat(s, c).icon} ${cat(s, c).name}: ${fmt(v)} (${pct(v)})`),
+      ...(multi ? ['', 'Who paid:', ...people.map(p => `  ${p.m.name}: paid ${fmt(p.paid)}, share ${fmt(p.share)}`), '', 'To settle this month:', ...(monthDebts.length ? monthDebts.map(d => '  ' + plain(d)) : ['  Even']), 'Overall balance:', ...(overall.length ? overall.map(d => '  ' + plain(d)) : ['  All square'])] : []),
+      '', 'Made with EvenSquare'].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
+    const sec = (h, body) => `<div class="sum-sec"><h3>${h}</h3>${body}</div>`;
+    const line = (l, r) => `<div class="sum-row"><span>${l}</span><b class="num">${r}</b></div>`;
+    openModal(`<div class="modal-h"><h2>${esc(monthLabel(mk))}</h2><button class="btn icon no-print" data-act="close" aria-label="Close">${icon('x')}</button></div>
+      <div class="sum">
+        <div class="sum-head"><div class="muted small">${esc(s.name)} · monthly summary</div><div class="sum-total">${fmt(total)}</div>
+          <div class="muted small">${exp.length} expense${exp.length === 1 ? '' : 's'}${income ? ' · ' + fmt(income) + ' income' : ''}${prev ? ` · ${total >= prev ? '▲' : '▼'} ${Math.abs(Math.round((total - prev) / prev * 100))}% vs ${monthLabel(shiftMonth(mk, -1), true)}` : ''}</div></div>
+        ${sec('By category', catRows.length ? catRows.map(([c, v]) => line(`${cat(s, c).icon} ${esc(cat(s, c).name)} <span class="muted small">${pct(v)}</span>`, fmt(v))).join('') : '<p class="muted small">No expenses this month.</p>')}
+        ${multi ? sec('Who paid', people.map(p => line(`${esc(p.m.name)} <span class="muted small">share ${fmt(p.share)}</span>`, fmt(p.paid))).join('')) : ''}
+        ${multi ? sec('Settle up', `<div class="muted small" style="margin-bottom:4px">This month</div>${monthDebts.length ? monthDebts.map(d => line(debtText(s, d), fmt(d.amount))).join('') : '<p class="muted small" style="margin:0">Even this month.</p>'}
+          <div class="muted small" style="margin:10px 0 4px">Overall, all months</div>${overall.length ? overall.map(d => line(debtText(s, d), fmt(d.amount))).join('') : '<p class="muted small" style="margin:0">All square.</p>'}`) : ''}
+        ${biggest.length ? sec('Biggest expenses', biggest.map(t => line(`${dayLabel(t.date)} · ${esc(t.merchant || t.desc || cat(s, t.category).name)}`, fmt(t.amount))).join('')) : ''}
+      </div>
+      <div class="row no-print" style="justify-content:flex-end;margin-top:18px">${navigator.share ? '<button class="btn" data-act="sumShare">Share</button>' : ''}<button class="btn" data-act="sumCopy">Copy as text</button><button class="btn primary" data-act="print">${icon('download')} Print / Save PDF</button></div>`);
+  }
+
+  // Sample space so a new user (or an Etsy buyer) sees a filled app in one click. Never synced (s.demo).
+  function makeDemo() {
+    const d = newSpace('Sample · Alex & Sam', 'CHF', ['Alex', 'Sam']); d.demo = true;
+    const [a, b] = Object.keys(d.members);
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const add = (date, merchant, category, amount, paidBy, extra = {}) => { const id = uid(), t = Date.now(); d.tx[id] = { id, kind: 'expense', date, amount: r2(amount), merchant, desc: merchant, currency: 'CHF', origAmount: null, origCurrency: null, category, paidBy, toMember: null, split: { mode: 'equal', members: [a, b], parts: {} }, note: '', source: 'demo', hash: K.txHash(date, amount, merchant), createdAt: t, updatedAt: t, ...extra }; };
+    const shops = [['Migros', 'groceries', 40, 120], ['Coop', 'groceries', 25, 95], ['Lidl', 'groceries', 30, 80], ['Café Bleu', 'dining', 12, 38], ['Pizzeria Roma', 'dining', 45, 90], ['SBB', 'transport', 8, 60], ['IKEA', 'home', 30, 220], ['Manor', 'shopping', 25, 140], ['Apotheke', 'health', 10, 55], ['Migrolino', 'groceries', 6, 25]];
+    const t = today();
+    for (let k = 3; k >= 0; k--) {
+      const mk = shiftMonth(thisMonth(), -k), last = mk === thisMonth() ? +t.slice(8) : new Date(+mk.slice(0, 4), +mk.slice(5), 0).getDate();
+      const day = n => `${mk}-${pad(Math.min(n, last))}`;
+      if (last >= 1) add(day(1), 'Rent', 'housing', 2350, a);
+      if (last >= 5) add(day(5), 'Swisscom', 'telecom', 69.9, b);
+      if (last >= 12) add(day(12), 'Romande Energie', 'utilities', 84 + rnd() * 30, a);
+      for (let i = 0, n = Math.round(last * .6); i < n; i++) { const [m, c, lo, hi] = shops[Math.floor(rnd() * shops.length)]; add(day(1 + Math.floor(rnd() * last)), m, c, lo + rnd() * (hi - lo), rnd() < .55 ? a : b); }
+      if (k === 2) add(day(18), 'Hotel Zermatt', 'travel', 640, b, { split: { mode: 'shares', members: [a, b], parts: { [a]: 1, [b]: 1 } } });
+      if (k >= 1) { const id = uid(), at = Date.now(); d.tx[id] = { id, kind: 'transfer', date: day(28), amount: 1150, merchant: 'Settle up', desc: 'Settle up', currency: 'CHF', category: null, paidBy: b, toMember: a, split: null, note: '', source: 'demo', hash: '', createdAt: at, updatedAt: at }; }
+    }
+    const nf = uid(); d.recurring[nf] = { id: nf, kind: 'expense', every: 'month', start: shiftMonth(thisMonth(), -3) + '-15', amount: 20.9, merchant: 'Netflix', category: 'subscriptions', paidBy: b, split: { mode: 'equal', members: [a, b], parts: {} }, note: '', updatedAt: Date.now() };
+    DB.spaces[d.id] = d; LOC.me[d.id] = a; runRecurring(); persist(); persistLoc();
+    return d;
   }
 
   const inviteLink = s => K.sync.appUrl() + '#/join/' + s.driveFileId;
@@ -667,8 +919,10 @@
   // so every step is a button in the modal.
   async function openJoin(fileId) {
     if (!K.sync.configured()) { toast('Sync is not set up on this copy of EvenSquare yet'); return; }
+    UI.joinId = fileId || '';
+    await K.sync.ready(); // back from Google sign-in: wait until the sign-in code has been swapped
     const head = `<div class="modal-h"><h2>${fileId ? 'You’re invited 🎉' : 'Join a shared space'}</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>`;
-    if (!K.sync.hasToken()) {
+    if (!K.sync.canSync()) {
       openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">${fileId ? 'Someone shared an EvenSquare space with you. ' : ''}Sign in with the Google account the invite was sent to.</p>
         <button class="btn primary" data-act="joinConnect" data-id="${fileId || ''}">${icon('cloud')} Continue with Google</button></div>`);
       return;
@@ -698,7 +952,7 @@
       let data;
       try { data = await K.sync.join(id); }
       catch (e) { if (!e.needsPick) throw e; const picked = await K.sync.pickSpace(e.fileId); if (!picked) return; data = await K.sync.join(picked); }
-      DB.spaces[data.id] = data.id in DB.spaces ? K.mergeSpaces(DB.spaces[data.id], data).merged : data;
+      DB.spaces[data.id] = data.id in DB.spaces ? K.mergeSpaces(DB.spaces[data.id], data).merged : data; if (DB.removed) delete DB.removed[data.id];
       DB.spaces[data.id].driveFileId = data.driveFileId; DB.spaces[data.id].lastSyncedAt = Date.now();
       LOC.activeId = data.id; persist(); persistLoc(); closeModal(); location.hash = '#/dashboard'; render();
       openWhoAmI();
@@ -711,13 +965,19 @@
 
   // ---------- import flow ----------
   async function handleFiles(files) {
+    if (UI.importBusy) return;
     const s = space(); UI.importNote = '';
     const existing = new Set([...txs(s), ...(personal() ? txs(personal()) : [])].map(t => t.hash));
+    const frame = () => new Promise(r => setTimeout(r, 30)); // let the progress paint before heavy work
     let drafts = [];
-    for (const f of files) {
-      try { const rows = await K.importer.readFile(f); drafts = drafts.concat(K.importer.toDrafts(s, rows, existing)); }
-      catch (e) { console.warn(e); UI.importNote = e.message; }
-    }
+    try {
+      for (const [i, f] of files.entries()) {
+        UI.importBusy = `Reading ${f.name}${files.length > 1 ? ` (${i + 1} of ${files.length})` : ''}…`; render(); await frame();
+        try { const rows = await K.importer.readFile(f); UI.importBusy = `Sorting ${rows.length.toLocaleString()} rows into categories…`; render(); await frame(); drafts = drafts.concat(K.importer.toDrafts(s, rows, existing)); }
+        catch (e) { console.warn(e); UI.importNote = e.message; }
+      }
+    } finally { UI.importBusy = ''; }
+    UI.draftShow = DRAFT_PAGE;
     // in-file duplicates
     const seen = new Set();
     drafts.forEach(d => { if (seen.has(d.hash)) { d.dup = true; d.include = false; } seen.add(d.hash); });
@@ -757,8 +1017,19 @@
     toggleSplit: el => { mutate(s => moveToPersonal(s, el.dataset.id)); toast('Moved to My spending 🔒 — only you can see it'); },
     shareBack: el => { let ok; mutate(p => { ok = moveToShared(p, el.dataset.id); }); toast(ok ? 'Moved back to shared ✓' : 'No shared space to move it to'); },
     mineMode: el => { UI.mineShared = el.dataset.v === 'all'; render(); },
-    close: closeModal,
-    closeBg: (el, ev) => { if (ev.target === el) closeModal(); },
+    close: requestClose,
+    cancel: closeModal,
+    closeBg: (el, ev) => { if (ev.target === el) requestClose(); },
+    tRepeat: el => { readTxForm(); ED.repeat = el.dataset.v; drawTx(); },
+    recPause: el => recEdit(el, r => ({ ...r, paused: !r.paused })),
+    recDel: el => { if (confirm('Stop this recurring item? Entries already added stay.')) recEdit(el, r => ({ id: r.id, deleted: true })); },
+    summary: () => openSummary(),
+    sumCopy: async () => { try { await navigator.clipboard.writeText(UI.sumText || ''); toast('Summary copied'); } catch (_) { toast('Could not copy'); } },
+    sumShare: async () => { try { await navigator.share({ title: 'EvenSquare summary', text: UI.sumText }); } catch (_) {} },
+    print: () => window.print(),
+    demo: () => { const d = Object.values(DB.spaces).find(x => x.demo) || makeDemo(); LOC.activeId = d.id; persistLoc(); location.hash = '#/dashboard'; render(); },
+    demoLeave: () => { LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal && !DB.spaces[k].demo) || null; persistLoc(); render(); },
+    demoDelete: () => { const d = space(); if (!d || !d.demo) return; delete DB.spaces[d.id]; (DB.removed ||= {})[d.id] = Date.now(); persist(); ACT.demoLeave(); toast('Sample data removed'); },
     month: el => { viewMonth = shiftMonth(viewMonth, +el.dataset.d); render(); },
     filterMonth: () => { UI.fMonth = viewMonth; UI.fCat = ''; },
     filterCat: el => { UI.fMonth = viewMonth; UI.fCat = el.dataset.c; location.hash = '#/transactions'; },
@@ -800,16 +1071,23 @@
     share: async () => { const email = $('#shareEmail').value.trim(); if (!/@/.test(email)) return toast('Enter an email'); try { await K.sync.share(space().driveFileId, email, inviteLink(space())); toast('Invite sent to ' + email); $('#shareEmail').value = ''; } catch (e) { toast(e.message); } },
     copyInvite: async () => { const url = inviteLink(space()); if (navigator.share) { try { await navigator.share({ title: 'Join me on EvenSquare', text: 'Our shared finances on EvenSquare:', url }); } catch (_) {} } else { await navigator.clipboard.writeText(url); toast('Invite link copied'); } },
     backup: () => { const s = space(); download(`evensquare-${s.name.replace(/\W+/g, '-')}-${today()}.json`, JSON.stringify(K.exportable(s), null, 1), 'application/json'); },
-    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { const d = JSON.parse(await i.files[0].text()); if (!d.id || !d.tx) throw new Error('Not an EvenSquare backup'); DB.spaces[d.id] = DB.spaces[d.id] ? K.mergeSpaces(DB.spaces[d.id], d).merged : d; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
-    deleteSpace: () => { const s = space(); if (prompt(`Type the space name to delete it from this device:\n${s.name}`) !== s.name) return; delete DB.spaces[s.id]; LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null; persist(); persistLoc(); render(); toast('Deleted from this device (Drive file kept)'); },
+    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { let d; try { d = K.clean(JSON.parse(await i.files[0].text())); } catch (_) { throw new Error('Not an EvenSquare backup'); } DB.spaces[d.id] = DB.spaces[d.id] ? K.mergeSpaces(DB.spaces[d.id], d).merged : d; if (DB.removed) delete DB.removed[d.id]; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
+    deleteSpace: () => { const s = space(); if (prompt(`Type the space name to delete it from this device:\n${s.name}`) !== s.name) return; delete DB.spaces[s.id]; (DB.removed ||= {})[s.id] = Date.now(); LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null; persist(); persistLoc(); render(); toast('Deleted from this device (Drive file kept)'); },
     exportCsv: () => { const s = space(); const rows = [['Date', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.note || '']); }); download(`evensquare-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
     cancelImport: () => { UI.drafts = null; render(); },
+    draftMore: () => { UI.draftShow = (UI.draftShow || DRAFT_PAGE) + DRAFT_PAGE; render(); },
     doImport,
     bulkSplit: el => { UI.drafts.forEach(d => { if (d.include && d.kind === 'expense') d.split = el.dataset.v; }); render(); },
     bulkSel: el => { const v = el.dataset.v; UI.drafts.forEach(d => d.include = v === 'all' ? true : v === 'none' ? false : (d.kind === 'expense' && !d.dup && !d.internal)); render(); },
     addPayment: () => { const s = space(), me = meId(s); openTx(null, { kind: 'transfer', category: null, paidBy: me, toMember: members(s).find(m => m.id !== me)?.id }); },
     settleDebt: el => { const s = space(); if (!confirm(`Record that ${mem(s, el.dataset.from).name} paid ${mem(s, el.dataset.to).name} ${fmt(+el.dataset.amt)}?`)) return; mutate(s => { const id = uid(), t = Date.now(); s.tx[id] = { id, kind: 'transfer', date: today(), amount: +el.dataset.amt, merchant: 'Settle up', desc: 'Settle up', currency: s.currency, category: null, paidBy: el.dataset.from, toMember: el.dataset.to, split: null, note: '', source: 'settle', hash: '', createdAt: t, updatedAt: t }; }); toast('Payment recorded ✓'); },
   };
+  function recEdit(el, fn) {
+    const sp = DB.spaces[el.dataset.sp], r = sp && sp.recurring?.[el.dataset.id]; if (!r) return;
+    sp.recurring[r.id] = { ...fn(r), updatedAt: Date.now() };
+    if (!sp.recurring[r.id].deleted) runRecurring();
+    persist(); scheduleSync(); render();
+  }
   function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 
   document.addEventListener('click', ev => {
@@ -829,6 +1107,7 @@
   let qT;
   document.addEventListener('input', e => {
     const t = e.target, s = space();
+    if (t.closest && t.closest('#modalRoot')) modalDirty = true;
     if (t.id === 'fq') { UI.q = t.value; clearTimeout(qT); qT = setTimeout(() => { const pos = t.selectionStart; render(); const n = $('#fq'); n.focus(); n.setSelectionRange(pos, pos); }, 250); }
     if (t.id === 'tAmt' && ED && ED.kind === 'expense') { /* live per-person preview */ ED.amount = t.value; const hint = $('.modal .field .muted.small'); if (hint && ED.split.mode === 'equal' && ED.split.members.length) hint.textContent = fmt((+t.value || 0) / ED.split.members.length) + ' each'; }
     if (t.classList.contains('d-merch')) UI.drafts[+t.dataset.i].merchant = t.value;
@@ -860,28 +1139,51 @@
   const tipEl = $('#tip');
   document.addEventListener('mousemove', e => { const el = e.target.closest('[data-tip]'); if (!el) { tipEl.style.opacity = 0; return; } tipEl.textContent = el.dataset.tip; tipEl.style.opacity = 1; tipEl.style.left = Math.min(e.clientX + 14, innerWidth - tipEl.offsetWidth - 8) + 'px'; tipEl.style.top = (e.clientY + 14) + 'px'; });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeModal();
+    if (e.key === 'Escape' && $('#modalRoot').children.length) { requestClose(); return; }
     if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { if (e.key === 'Enter' && document.activeElement.id === 'tAmt') saveTx(); return; }
     if (e.key === 'n' && space() && !$('#modalRoot').children.length) { e.preventDefault(); openTx(null); }
   });
-  window.addEventListener('hashchange', () => { closeModal(); render(); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', e => {
+    // back button / a link while a form has typed input: ask, and stay on the form if they want to keep it
+    if (modalHasEdits() && !confirm(DISCARD)) { history.replaceState(null, '', e.oldURL); return; }
+    closeModal(); render(); window.scrollTo(0, 0);
+  });
+  window.addEventListener('beforeunload', e => { if (modalHasEdits() || UI.drafts) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('focus', () => scheduleSync(0));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(0); });
-  setInterval(() => { if (document.visibilityState === 'visible') scheduleSync(0); }, 60000);
+  setInterval(() => { if (document.visibilityState !== 'visible') return; if (loaded && runRecurring()) softRender(); scheduleSync(0); }, 60000);
 
   function applyTheme() { const t = LOC.theme || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; }
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render());
 
   // ---------- boot ----------
-  if (!sharedSpace()) LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null;
-  Object.values(DB.spaces).filter(x => !x.personal && LOC.me[x.id]).forEach(sh => {
-    Object.values(sh.tx).filter(t => !t.deleted && t.kind === 'expense' && t.split?.mode === 'personal' && t.paidBy === LOC.me[sh.id]).forEach(t => moveToPersonal(sh, t.id));
+  applyTheme();
+  const booted = (async () => {
+    try { DB = await loadDB(); }
+    catch (e) { console.error('Could not load saved data', e); useIDB = false; try { DB = JSON.parse(localStorage.getItem(STORE)) || { spaces: {} }; } catch (_) { DB = { spaces: {} }; } DB.spaces = DB.spaces || {}; toast('Could not open saved data on this device'); }
+    loaded = true;
+    if (!sharedSpace()) LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null;
+    Object.values(DB.spaces).filter(x => !x.personal && LOC.me[x.id]).forEach(sh => {
+      Object.values(sh.tx).filter(t => !t.deleted && t.kind === 'expense' && t.split?.mode === 'personal' && t.paidBy === LOC.me[sh.id]).forEach(t => moveToPersonal(sh, t.id));
+    });
+    runRecurring();
+    persist();
+    render();
+    { const ae = sessionStorage.getItem('evensquare.authError'); if (ae) { sessionStorage.removeItem('evensquare.authError'); toast(ae); } }
+  })();
+  // the sign-in code is swapped for tokens in the background after a redirect (sync.js) → sync once it lands
+  // takeAuth() hands each result over once, even if it landed before this listener existed
+  const onAuth = () => booted.then(() => {
+    const d = K.sync.takeAuth(); if (!d) return;
+    if (d.error) { toast(d.error); setSync('idle'); return; }
+    const jm = location.hash.match(/^#\/join\/([-\w]{20,})/);
+    if ($('#modalRoot').children.length && UI.joinId !== undefined) { closeModal(); openJoin(UI.joinId || undefined); } else if (!jm) softRender();
+    syncNow(false);
   });
-  persist();
-  applyTheme(); render();
-  { const ae = sessionStorage.getItem('evensquare.authError'); if (ae) { sessionStorage.removeItem('evensquare.authError'); toast(ae); } }
+  window.addEventListener('evensquare:auth', onAuth); onAuth();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  // try silent reconnect once Google script is ready (works when the browser allows it)
-  window.addEventListener('load', () => { if (K.sync.configured() && K.sync.wasConnected()) setTimeout(() => K.sync.connect(false).then(() => syncNow(false)).catch(() => setSync('idle')), 800); });
-  K.debug = { DB: () => DB, shares, balances, settleUp };
+  // reconnect silently once the page and Google's script are loaded (refresh token, or Google's own silent sign-in)
+  const reconnect = () => booted.then(() => { if (K.sync.configured() && K.sync.wasConnected()) setTimeout(() => K.sync.connect(false).then(() => syncNow(false)).catch(() => setSync('idle')), 800); });
+  if (document.readyState === 'complete') reconnect(); else window.addEventListener('load', reconnect);
+  K.debug = { DB: () => DB, shares, balances, settleUp, occurrence, runRecurring };
 })();

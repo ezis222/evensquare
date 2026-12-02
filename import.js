@@ -90,6 +90,18 @@
     return null;
   }
 
+  // Time of day from the same date cell ('2024-04-01 08:27:54', '2025/4/1 02:48', a Date, or an Excel serial with a fraction) → 'HH:MM' or ''
+  function parseTime(v) {
+    if (v == null || v === '') return '';
+    const hm = (h, m) => (h >= 0 && h < 24 && m >= 0 && m < 60 && (h || m)) ? `${pad(h)}:${pad(m)}` : '';
+    if (v instanceof Date && !isNaN(v)) return hm(v.getHours(), v.getMinutes());
+    if (typeof v === 'number') { const mins = Math.round((v % 1) * 1440); return v % 1 ? hm(Math.floor(mins / 60) % 24, mins % 60) : ''; }
+    const m = String(v).match(/(?:^|[\sT,])(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)?/i);
+    if (!m) return '';
+    let h = +m[1]; if (m[3]) { if (/pm/i.test(m[3]) && h < 12) h += 12; if (/am/i.test(m[3]) && h === 12) h = 0; }
+    return hm(h, +m[2]);
+  }
+
   // ---------- description cleaning ----------
   function cleanDesc(s) {
     let d = String(s || '').replace(/\s+/g, ' ').trim();
@@ -153,7 +165,7 @@
 
   // ---------- table → transactions ----------
   const H = {
-    date: ['completed date', 'booking date', 'buchungsdatum', 'date de comptabilisation', 'date comptable', 'started date', 'transaction date', 'trade date', 'abschlussdatum', 'date de transaction', 'datum', 'date', 'valuta', 'value date', 'valutadatum', 'date de valeur', 'data', 'datums'],
+    date: ['started date', 'completed date', 'booking date', 'buchungsdatum', 'date de comptabilisation', 'date comptable', 'transaction date', 'trade date', 'abschlussdatum', 'date de transaction', 'datum', 'date', 'valuta', 'value date', 'valutadatum', 'date de valeur', 'data', 'datums'],
     desc: ['description1', 'beschreibung1', 'description 1', 'description', 'beschreibung', 'buchungstext', 'avisierungstext', 'libellé', 'libelle', 'texte', 'text', 'details', 'détails', 'merchant', 'payee', 'counterparty', 'empfänger', 'auftraggeber', 'name', 'verwendungszweck', 'mitteilung', 'communication', 'reference', 'notes', 'apraksts', 'description2', 'beschreibung2', 'description 2'],
     amount: ['amount', 'betrag', 'montant', 'value', 'sum', 'summa', 'transaction amount', 'amount (chf)', 'betrag (chf)'],
     debit: ['debit', 'débit', 'belastung', 'lastschrift', 'withdrawal', 'paid out', 'money out', 'ausgang', 'soll', 'debet'],
@@ -186,7 +198,8 @@
       const type = findCol(hdr, H.type, used); if (type > -1) used.add(type);
       const descs = [];
       for (const k of H.desc) hdr.forEach((h, j) => { if (!used.has(j) && !descs.includes(j) && (h === k || (k.length > 3 && h.includes(k)))) descs.push(j); });
-      map = { date, debit, credit, amount, currency, state, fee, type, descs, hdr };
+      const alt = hdr.findIndex((h, j) => j !== date && h === 'completed date'); // Revolut: older imports were dated by this column
+      map = { date, alt, debit, credit, amount, currency, state, fee, type, descs, hdr };
       hIdx = i; break;
     }
     if (!map) throw new Error('Could not find date and amount columns in ' + fileName);
@@ -211,7 +224,7 @@
       const raw = map.descs.map(j => String(r[j] ?? '').trim()).filter(Boolean);
       const uniq = raw.filter((x, k) => raw.indexOf(x) === k);
       const desc = cleanDesc(uniq.join(' · '));
-      out.push({ date, amount: Math.round(amt * 100) / 100, currency: map.currency > -1 ? String(r[map.currency] || '').trim().toUpperCase().slice(0, 3) : '', desc: desc || uniq.join(' '), rawDesc: uniq.join(' · '), type: map.type > -1 ? String(r[map.type] || '') : '', bank });
+      out.push({ date, altDate: map.alt > -1 ? parseDate(r[map.alt]) || '' : '', time: parseTime(r[map.date]), amount: Math.round(amt * 100) / 100, currency: map.currency > -1 ? String(r[map.currency] || '').trim().toUpperCase().slice(0, 3) : '', desc: desc || uniq.join(' '), rawDesc: uniq.join(' · '), type: map.type > -1 ? String(r[map.type] || '') : '', bank });
     }
     return out;
   }
@@ -298,14 +311,14 @@
       if (/^ATM$/i.test(r.type)) category = space.categories.cash ? 'cash' : category;
       const kind = r.amount > 0 ? 'income' : 'expense';
       const hash = K.txHash(r.date, Math.abs(r.amount), merchant);
-      const dup = existingHashes.has(hash);
+      const dup = existingHashes.has(hash) || (!!r.altDate && r.altDate !== r.date && existingHashes.has(K.txHash(r.altDate, Math.abs(r.amount), merchant)));
       return {
-        key: Math.random().toString(36).slice(2), date: r.date, desc: r.desc, merchant, amount: Math.abs(r.amount), signed: r.amount,
+        key: Math.random().toString(36).slice(2), date: r.date, time: r.time || '', desc: r.desc, merchant, amount: Math.abs(r.amount), signed: r.amount,
         currency: r.currency || space.currency, category, kind, internal, dup, bank: r.bank, fromPdf: !!r.fromPdf, hash,
         include: !dup && !internal && kind === 'expense', split: 'equal',
       };
     });
   }
 
-  K.importer = { readFile, toDrafts, parseAmount, parseDate, cleanDesc, merchantOf, categorize, parseCSV, tableToRows };
+  K.importer = { readFile, toDrafts, parseAmount, parseDate, parseTime, cleanDesc, merchantOf, categorize, parseCSV, tableToRows };
 })();

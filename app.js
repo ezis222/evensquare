@@ -15,6 +15,7 @@
   const monthLabel = (mk, short) => new Date(mk + '-15').toLocaleDateString(undefined, short ? { month: 'short' } : { month: 'long', year: 'numeric' });
   const dayLabel = d => { const t = today(); if (d === t) return 'Today'; const y = new Date(); y.setDate(y.getDate() - 1); if (d === `${y.getFullYear()}-${pad(y.getMonth() + 1)}-${pad(y.getDate())}`) return 'Yesterday'; return new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: d.slice(0, 4) === t.slice(0, 4) ? undefined : 'numeric' }); };
   const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+  const nowHM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const sum = (arr, f = x => x) => arr.reduce((a, x) => a + (typeof f === 'string' ? x[f] : f(x)), 0);
   const fmt = (n, cur) => { cur = cur || (space() && space().currency) || 'CHF'; try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur }).format(n || 0); } catch (_) { return cur + ' ' + (n || 0).toFixed(2); } };
   const fmt0 = (n, cur) => { cur = cur || space().currency; try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n || 0); } catch (_) { return Math.round(n) + ''; } };
@@ -213,7 +214,7 @@
   const cats = s => Object.values(s.categories).filter(c => !c.deleted).sort((a, b) => a.order - b.order);
   const cat = (s, id) => s.categories[id] || { name: 'Other', icon: '📦' };
   const mem = (s, id) => s.members[id] || { name: '?', color: '--muted' };
-  const txs = s => Object.values(s.tx).filter(t => !t.deleted).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+  const txs = s => Object.values(s.tx).filter(t => !t.deleted).sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.createdAt || 0) - (a.createdAt || 0));
   const meId = s => { const id = LOC.me[s.id]; return id && s.members[id] ? id : members(s)[0]?.id; };
   const mColor = m => `var(${m.color || '--s1'})`;
   const avatar = (m, sm) => `<span class="avatar${sm ? ' sm' : ''}" style="background:${mColor(m)}" title="${esc(m.name)}">${esc(initials(m.name))}</span>`;
@@ -306,7 +307,7 @@
       return {
         ...t, amount: num(t.amount) || 0, merchant: str(t.merchant), desc: str(t.desc), note: str(t.note, 1000), source: str(t.source, 20), hash: str(t.hash, 120),
         currency: RX.cur.test(t.currency) ? t.currency : out.currency,
-        origAmount: t.origAmount == null ? null : num(t.origAmount), origCurrency: RX.cur.test(t.origCurrency) ? t.origCurrency : null, rate: +t.rate > 0 ? +t.rate : undefined, cash: t.cash === true || undefined,
+        origAmount: t.origAmount == null ? null : num(t.origAmount), origCurrency: RX.cur.test(t.origCurrency) ? t.origCurrency : null, rate: +t.rate > 0 ? +t.rate : undefined, cash: t.cash === true || undefined, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(t.time) ? t.time : undefined,
         category: idOr(t.category), paidBy: idOr(t.paidBy), toMember: idOr(t.toMember), fromSpace: t.fromSpace == null ? undefined : idOr(t.fromSpace) || undefined,
         split: cleanSplit(t.split),
         createdAt: num(t.createdAt) || 0,
@@ -562,7 +563,7 @@
   function txRow(s, t) {
     const c = t.kind === 'transfer' ? { icon: '⇄', name: 'Payment' } : cat(s, t.category);
     const payer = mem(s, t.paidBy), multi = members(s).length > 1, me = meId(s);
-    let meta = `<span>${esc(c.name)}</span>`;
+    let meta = `${LOC.showTimes && t.time ? `<span class="num">${esc(t.time)}</span> · ` : ''}<span>${esc(c.name)}</span>`;
     if (multi) {
       if (t.kind === 'transfer') meta = `<span>${esc(payer.name)} → ${esc(mem(s, t.toMember).name)}</span>`;
       else meta += ` · ${avatar(payer, 1)} <span>${esc(payer.name)}</span>`;
@@ -616,31 +617,65 @@
       </div>
       ${UI.importNote ? `<p class="bad" style="margin-top:14px">${esc(UI.importNote)}</p>` : ''}`;
     }
-    const d = UI.drafts, sel = d.filter(x => x.include), mine = (UI.draftPayer || meId(s)) === meId(s);
+    const d = UI.drafts, sel = d.filter(x => x.include), me = meId(s), mine = (UI.draftPayer || me) === me;
     const foreign = [...new Set(d.filter(x => x.currency && x.currency !== s.currency).map(x => x.currency))];
     const conv = x => x.currency && x.currency !== s.currency ? x.amount * (x.rate || +s.rates?.[x.currency] || 0) : x.amount;
     const daily = foreign.filter(c => d.every(x => x.currency !== c || x.rate)), manual = foreign.filter(c => !daily.includes(c));
-    const totalSel = sum(sel.filter(x => x.kind === 'expense'), conv);
     const counts = { dup: d.filter(x => x.dup).length, internal: d.filter(x => x.internal).length, inc: d.filter(x => x.kind === 'income').length, pdf: d.some(x => x.fromPdf) };
-    return `<div class="page-head"><div><h1>Review import</h1><div class="sub">${d.length} rows from ${esc([...new Set(d.map(x => x.bank))].join(', '))}. Unticked: ${counts.dup} duplicates, ${counts.internal} transfers/top-ups, ${counts.inc} incoming.</div></div>
-        <div class="row"><button class="btn" data-act="cancelImport">Cancel</button><button class="btn primary" data-act="doImport" ${sel.length ? '' : 'disabled'}>${icon('check')} Import ${sel.length} · ${fmt(totalSel)}</button></div></div>
+    const f = UI.dFilter || 'all', newest = (LOC.importOrder || 'newest') === 'newest', showT = !!LOC.showTimes;
+    const n = { all: 0, unsure: 0, personal: 0, skip: 0, auto: 0 };
+    d.forEach(x => { if (x.auto) n.auto++; else { n.all++; if (x.unsure) n.unsure++; if (x.choice === 'personal') n.personal++; if (x.choice === 'skip') n.skip++; } });
+    const idx = d.map((x, i) => i).filter(i => draftIn(d[i], f)).sort((a, b) => { const k = (d[a].date + (d[a].time || '')).localeCompare(d[b].date + (d[b].time || '')); return newest ? -k : k; });
+    const shown = idx.slice(0, UI.draftShow || DRAFT_PAGE);
+    const perMonth = {}; idx.forEach(i => { const m = d[i].date.slice(0, 7); perMonth[m] = (perMonth[m] || 0) + 1; });
+    const groups = []; shown.forEach(i => { const m = d[i].date.slice(0, 7); if (!groups.length || groups[groups.length - 1].m !== m) groups.push({ m, ids: [] }); groups[groups.length - 1].ids.push(i); });
+    const catOpts = cats(s);
+    const row = i => { const x = d[i], fx = x.currency && x.currency !== s.currency, ok = draftChoices(s, x, multi, mine);
+      return `<div class="dr ${x.unsure ? 'unsure' : ''} c-${x.choice}" data-row="${i}">
+        <div class="dr-d">${x.date.slice(8)}.${x.date.slice(5, 7)}.${showT && x.time ? `<small>${x.time}</small>` : ''}</div>
+        <div class="dr-m"><span class="nm" title="${esc(x.desc)}">${x.unsure ? '<span class="dot" title="Not sure"></span>' : ''}${esc(x.merchant)}</span>${x.dup ? '<span class="tag warn">Duplicate</span>' : ''}${x.internal ? '<span class="tag">Transfer</span>' : ''}${x.kind === 'income' ? '<span class="tag good">In</span>' : ''}${x.auto ? '' : `<button class="lnk" data-act="draftAll" data-i="${i}" title="Use this row's choice for every row from this shop">all at this shop</button>`}</div>
+        <div class="dr-a ${x.kind === 'income' ? 'good' : ''}">${x.kind === 'income' ? '+' : ''}${fx && conv(x) ? fmt(conv(x)) + `<small>${esc(x.currency)} ${x.amount.toFixed(2)}</small>` : fmt(x.amount, x.currency || s.currency)}</div>
+        <select class="input d-cat" data-i="${i}" aria-label="Category">${catOpts.map(c => `<option value="${c.id}" ${x.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select>
+        <button class="chip d-cash ${x.cash ? 'on' : ''}" data-act="draftCash" data-i="${i}" aria-pressed="${!!x.cash}" title="Paid in cash">💵<span class="hide-d"> Cash</span></button>
+        <div class="seg d-ch">${ok.map(([v, l]) => `<button data-act="draftChoice" data-i="${i}" data-v="${v}" class="${x.choice === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`; };
+    const F = [['all', 'All', n.all], ['unsure', 'Not sure', n.unsure], ['personal', multi ? 'Personal' : '', n.personal], ['skip', 'Skipped', n.skip], ['auto', 'Skipped by the app', n.auto]].filter(x => x[1]);
+    return `<div class="page-head"><div><h1>Review import</h1><div class="sub">${d.length} rows from ${esc([...new Set(d.map(x => x.bank))].join(', '))} · the app set aside ${counts.dup} duplicates, ${counts.internal} transfers/top-ups and ${counts.inc} incoming (filter “Skipped by the app”).</div></div>
+        <div class="row"><button class="btn" data-act="cancelImport">Cancel</button><button class="btn primary" data-act="doImport" id="draftGo" ${sel.length ? '' : 'disabled'}>${icon('check')} Import ${sel.length}</button></div></div>
       ${counts.pdf ? `<div class="card" style="margin-bottom:12px;background:var(--warn-soft);border-color:transparent"><b>PDF import is best-effort.</b> Please check amounts and signs — CSV/Excel exports are more reliable.</div>` : ''}
-      <div class="card" style="margin-bottom:12px"><div class="row" style="gap:18px">
-        ${multi ? `<label class="field"><span>Paid by (whose account is this?)</span><select class="input" id="draftPayer">${ms.map(m => `<option value="${m.id}" ${UI.draftPayer === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-        <div class="field"><span>Set all selected to</span><div class="seg"><button data-act="bulkSplit" data-v="equal">Shared</button>${mine ? '<button data-act="bulkSplit" data-v="personal">Personal</button>' : ''}</div>${mine ? '' : `<span class="muted small">Only ${esc(mem(s, UI.draftPayer).name)} can make items personal.</span>`}</div>` : ''}
-        <div class="field"><span>Select</span><div class="seg"><button data-act="bulkSel" data-v="exp">Expenses</button><button data-act="bulkSel" data-v="all">All</button><button data-act="bulkSel" data-v="none">None</button></div></div>
+      <div class="card" style="margin-bottom:12px"><div class="row" style="gap:18px;align-items:flex-end">
+        ${multi ? `<label class="field"><span>Paid by (whose account is this?)</span><select class="input" id="draftPayer">${ms.map(m => `<option value="${m.id}" ${(UI.draftPayer || me) === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>${mine ? '' : `<span class="muted small">Only ${esc(mem(s, UI.draftPayer).name)} can make items personal.</span>`}</label>` : ''}
+        <div class="field"><span>Set all <span id="draftShownN">${idx.length}</span> shown to</span><div class="seg">${draftChoices(s, { kind: 'expense' }, multi, mine).map(([v, l]) => `<button data-act="draftBulk" data-v="${v}">${l}</button>`).join('')}</div></div>
         ${daily.map(c => `<div class="field"><span>${esc(c)} → ${s.currency}</span><span class="small">ECB rate of each day · the ${esc(c)} amount is kept for info</span></div>`).join('')}
         ${manual.map(c => `<label class="field"><span>1 ${esc(c)} = ? ${s.currency}${d.some(x => x.currency === c && x.rate) ? ' (days with no ECB rate)' : ''}</span><input class="input rate-in" data-cur="${esc(c)}" type="number" step="0.0001" value="${s.rates?.[c] || ''}" placeholder="rate" style="width:120px"></label>`).join('')}
-      </div></div>
-      <div class="card" style="padding:8px"><div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th>Date</th><th>Merchant</th><th class="r">Amount</th><th>Category</th>${multi ? '<th>Split</th>' : ''}<th></th></tr></thead><tbody>
-      ${d.slice(0, UI.draftShow || DRAFT_PAGE).map((x, i) => `<tr class="${x.include ? '' : 'off'}"><td><input type="checkbox" data-i="${i}" class="d-inc" ${x.include ? 'checked' : ''}></td><td class="num small" style="white-space:nowrap">${x.date}</td>
-        <td style="min-width:180px"><input class="input d-merch" data-i="${i}" value="${esc(x.merchant)}" title="${esc(x.desc)}"></td>
-        <td class="r ${x.kind === 'income' ? 'good' : ''}" style="white-space:nowrap">${x.kind === 'income' ? '+' : ''}${fmt(x.amount, x.currency || s.currency)}</td>
-        <td><select class="input d-cat" data-i="${i}">${cats(s).map(c => `<option value="${c.id}" ${x.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select></td>
-        ${multi ? `<td><select class="input d-split" data-i="${i}" ${x.kind === 'income' ? 'disabled' : ''}><option value="equal" ${x.split === 'equal' ? 'selected' : ''}>Shared</option>${mine ? `<option value="personal" ${x.split === 'personal' ? 'selected' : ''}>Personal 🔒</option>` : ''}</select></td>` : ''}
-        <td>${x.dup ? '<span class="tag warn">Duplicate</span>' : ''}${x.internal ? '<span class="tag">Transfer</span>' : ''}${x.kind === 'income' ? '<span class="tag good">In</span>' : ''}</td></tr>`).join('')}
-      </tbody></table></div>
-      ${d.length > (UI.draftShow || DRAFT_PAGE) ? `<div class="row" style="justify-content:center;padding:14px"><span class="muted small">Showing ${(UI.draftShow || DRAFT_PAGE).toLocaleString()} of ${d.length.toLocaleString()} rows · the rest are imported too as ticked</span><button class="btn sm" data-act="draftMore">Show ${Math.min(DRAFT_PAGE, d.length - (UI.draftShow || DRAFT_PAGE))} more</button></div>` : ''}</div>`;
+      </div>
+      <div class="row d-filters" style="margin-top:12px;gap:6px">${F.map(([k, l, c]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="draftFilter" data-v="${k}">${k === 'unsure' ? '<span class="dot"></span>' : ''}${l} <span class="muted" data-cnt="${k}">${c}</span></button>`).join('')}</div>
+      <div class="muted small" id="draftSum" style="margin-top:10px">${draftSummary(s, d, conv, multi)}</div></div>
+      <div class="card d-list" style="padding:6px 12px">${groups.length ? groups.map(g => `<div class="d-month"><b>${monthLabel(g.m)}</b><span class="muted small">${perMonth[g.m]} rows</span></div>${g.ids.map(row).join('')}`).join('') : `<p class="muted" style="padding:16px 4px;margin:0">Nothing in this filter.</p>`}
+      ${idx.length > shown.length ? `<div class="row" style="justify-content:center;padding:14px"><span class="muted small">Showing ${shown.length.toLocaleString()} of ${idx.length.toLocaleString()} · the rest are imported too as set</span><button class="btn sm" data-act="draftMore">Show ${Math.min(DRAFT_PAGE, idx.length - shown.length)} more</button></div>` : ''}</div>`;
+  }
+  // ---- import review helpers: every draft has choice 'shared' | 'personal' | 'skip' (include/split follow it) ----
+  const IMPORT_BIZ = /etsy|fiverr|skool|udemy|coursera|openai|chatgpt|\bclaude\b|anthropic|midjourney|canva|adobe|hostinger|namecheap|godaddy|google|apple\.com|icloud|shopify|upwork|kittl|creative ?fabrica|erank|everbee|trading ?212|kucoin|binance|coinbase|mindvalley|notion|github|zapier|software|hosting|domain|\.ai\b|\.io\b/i;
+  function setChoice(x, c) { x.choice = c; x.include = c !== 'skip'; x.split = c === 'personal' ? 'personal' : 'equal'; }
+  function draftIn(x, f) { return f === 'auto' ? x.auto : !x.auto && (f === 'all' || (f === 'unsure' && x.unsure) || (f === 'personal' && x.choice === 'personal') || (f === 'skip' && x.choice === 'skip')); }
+  function draftChoices(s, x, multi, mine) {
+    const out = [['shared', multi && x.kind === 'expense' ? 'Shared' : 'Add']];
+    if (multi && mine && x.kind === 'expense') out.push(['personal', 'Personal']);
+    out.push(['skip', 'Skip']); return out;
+  }
+  function draftSummary(s, d, conv, multi) {
+    const sh = d.filter(x => x.choice === 'shared' && x.kind === 'expense'), pe = d.filter(x => x.choice === 'personal'), inc = d.filter(x => x.choice === 'shared' && x.kind === 'income');
+    return `${multi ? 'Shared' : 'Adding'} ${sh.length} · ${fmt(sum(sh, conv))}${multi ? ` · Personal ${pe.length} · ${fmt(sum(pe, conv))}` : ''}${inc.length ? ` · Income ${inc.length}` : ''} · Skipped ${d.filter(x => x.choice === 'skip').length}`;
+  }
+  function draftUpdate(i) { // refresh one row + the totals without re-rendering 200 rows (keeps scroll and focus)
+    const s = space(), x = UI.drafts[i], el = $(`.dr[data-row="${i}"]`), multi = members(s).length > 1;
+    if (el) { el.className = `dr ${x.unsure ? 'unsure' : ''} c-${x.choice}`; el.querySelectorAll('.d-ch button').forEach(b => b.classList.toggle('on', b.dataset.v === x.choice)); const c = el.querySelector('.d-cash'); if (c) { c.classList.toggle('on', !!x.cash); c.setAttribute('aria-pressed', !!x.cash); } }
+    const conv = y => y.currency && y.currency !== s.currency ? y.amount * (y.rate || +s.rates?.[y.currency] || 0) : y.amount;
+    const sm = $('#draftSum'); if (sm) sm.innerHTML = draftSummary(s, UI.drafts, conv, multi);
+    const n = { all: 0, unsure: 0, personal: 0, skip: 0, auto: 0 };
+    UI.drafts.forEach(y => { if (y.auto) n.auto++; else { n.all++; if (y.unsure) n.unsure++; if (y.choice === 'personal') n.personal++; if (y.choice === 'skip') n.skip++; } });
+    $$('[data-cnt]').forEach(e => { e.textContent = n[e.dataset.cnt]; });
+    const sn = $('#draftShownN'); if (sn) sn.textContent = UI.drafts.filter(y => draftIn(y, UI.dFilter || 'all')).length;
+    const go = $('#draftGo'), k = UI.drafts.filter(y => y.include).length; if (go) { go.disabled = !k; go.innerHTML = `${icon('check')} Import ${k}`; }
   }
 
   function vSettle(s) {
@@ -677,6 +712,11 @@
         <div style="display:flex;flex-direction:column;gap:8px">${ms.map(m => `<div class="row" style="gap:8px">${avatar(m)}<input class="input m-name" data-id="${m.id}" value="${esc(m.name)}" style="flex:1"><button class="chip ${m.id === me ? 'on' : ''}" data-act="setMe" data-id="${m.id}" title="Who uses this device">${m.id === me ? 'This is me' : 'Me?'}</button>${ms.length > 1 ? `<button class="btn icon sm danger" data-act="delMember" data-id="${m.id}" title="Remove">${icon('trash')}</button>` : ''}</div>`).join('')}</div>
         <p class="muted small" style="margin:10px 0 0">“This is me” is remembered on this device only.</p>
       </div>
+
+      <div class="card"><div class="card-h"><h3>Display (this device)</h3></div><div style="display:flex;flex-direction:column;gap:12px">
+        <div class="field"><span>Show times next to dates</span><div class="seg" style="align-self:flex-start">${[['0', 'Off'], ['1', 'On']].map(([v, l]) => `<button data-act="setShowTimes" data-v="${v}" class="${(LOC.showTimes ? '1' : '0') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        <div class="field"><span>Import review order</span><div class="seg" style="align-self:flex-start">${[['newest', 'Newest first'], ['oldest', 'Oldest first']].map(([v, l]) => `<button data-act="setImportOrder" data-v="${v}" class="${(LOC.importOrder || 'newest') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      </div></div>
 
       <div class="card"><div class="card-h"><h3>Google Drive sync</h3></div>${syncCard(s)}</div>
 
@@ -755,7 +795,7 @@
   const closeModal = () => { $('#modalRoot').innerHTML = ''; UI.joinId = undefined; modalDirty = false; };
   let ED = null; // tx being edited
   // Unsaved input is never dropped silently: X, Esc, backdrop, back button and leaving the page ask first.
-  const txSnap = e => JSON.stringify([e.kind, e.amount, e.merchant, e.date, e.note || '', e.category, e.paidBy, e.toMember, e.split, e.repeat || '', e.cur || '', e.rateManual ? e.rate : '', !!e.cash]);
+  const txSnap = e => JSON.stringify([e.kind, e.amount, e.merchant, e.date, e.note || '', e.category, e.paidBy, e.toMember, e.split, e.repeat || '', e.cur || '', e.rateManual ? e.rate : '', !!e.cash, e.time || '']);
   function modalHasEdits() {
     if (!$('#modalRoot').children.length) return false;
     if (ED && $('#tAmt')) { readTxForm(); return txSnap(ED) !== ED._snap; }
@@ -848,7 +888,7 @@
         ${isForeign(s, e) ? `<div class="row fx-row"><label class="field"><span>1 ${esc(e.cur)} = ? ${esc(s.currency)}</span><input class="input" id="tRate" type="number" step="0.0001" inputmode="decimal" value="${e.rate || ''}" placeholder="rate" style="width:120px"></label>
           <div class="stack" style="gap:2px"><b class="num" id="tConv"></b><span class="muted small" id="tRateSrc">Looking up the rate…</span></div></div>` : ''}
         ${e.kind !== 'transfer' ? `<input class="input" id="tDesc" placeholder="What was it? (e.g. Migros)" value="${esc(e.merchant || e.desc)}">` : ''}
-        <div class="row" style="align-items:flex-end"><label class="field" style="flex:1"><span>Date</span><input class="input" id="tDate" type="date" value="${e.date}"></label><button class="chip ${e.cash ? 'on' : ''}" data-act="tCash" aria-pressed="${!!e.cash}" style="margin-bottom:6px" title="Paid in cash">💵 Cash</button></div>
+        <div class="row" style="align-items:flex-end"><label class="field" style="flex:1"><span>Date</span><input class="input" id="tDate" type="date" value="${e.date}"></label>${LOC.showTimes ? `<label class="field" style="width:116px"><span>Time</span><input class="input" id="tTime" type="time" value="${esc(e.time || '')}"></label>` : ''}<button class="chip ${e.cash ? 'on' : ''}" data-act="tCash" aria-pressed="${!!e.cash}" style="margin-bottom:6px" title="Paid in cash">💵 Cash</button></div>
         ${e.kind !== 'transfer' ? `<div class="field"><span>Category</span><div class="chips">${catList.map(c => `<button class="chip ${e.category === c.id ? 'on' : ''}" data-act="tCat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div></div>` : ''}
         ${multi ? `<div class="field"><span>${e.kind === 'transfer' ? 'From' : e.kind === 'income' ? 'Received by' : 'Paid by'}</span><div class="chips">${ms.map(m => `<button class="chip ${e.paidBy === m.id ? 'on' : ''}" data-act="tPayer" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
         ${e.kind === 'transfer' ? `<div class="field"><span>To</span><div class="chips">${ms.filter(m => m.id !== e.paidBy).map(m => `<button class="chip ${e.toMember === m.id ? 'on' : ''}" data-act="tTo" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
@@ -864,6 +904,7 @@
     const r = $('#tRate'); if (r) ED.rate = r.value === '' ? '' : +r.value;
     const d = $('#tDesc'); if (d) { ED.merchant = d.value.trim(); }
     const dt = $('#tDate'); if (dt) ED.date = dt.value || today();
+    const tt = $('#tTime'); if (tt) ED.time = tt.value;
     const n = $('#tNote'); if (n) ED.note = n.value;
     $$('.t-part').forEach(i => { ED.split.parts[i.dataset.id] = i.value === '' ? '' : +i.value; });
   }
@@ -879,7 +920,7 @@
     if (e.kind === 'expense' && e.split.mode === 'exact' && Math.abs(sum(members(s), m => +e.split.parts[m.id] || 0) - amt) > 0.009) return toast('Exact amounts must add up to the total');
     const t = Date.now();
     const rid = !e.id && e.repeat && e.kind !== 'transfer' ? uid() : null; // first occurrence carries the rule's fixed id
-    const rec = { id: e.id || (rid ? 'rec-' + rid + '-' + e.date : uid()), kind: e.kind, date: e.date, amount: amt, merchant: e.merchant, desc: e.desc || e.merchant, currency: s.currency, origAmount: foreign ? entered : null, origCurrency: foreign ? e.cur : null, rate: foreign ? +e.rate : undefined, cash: e.cash ? true : undefined,
+    const rec = { id: e.id || (rid ? 'rec-' + rid + '-' + e.date : uid()), kind: e.kind, date: e.date, amount: amt, merchant: e.merchant, desc: e.desc || e.merchant, currency: s.currency, origAmount: foreign ? entered : null, origCurrency: foreign ? e.cur : null, rate: foreign ? +e.rate : undefined, cash: e.cash ? true : undefined, time: e.time || (!e.id && e.date === today() ? nowHM() : undefined),
       category: e.kind === 'transfer' ? null : e.category, paidBy: e.paidBy, toMember: e.kind === 'transfer' ? e.toMember : null, split: e.kind === 'expense' ? e.split : null, note: e.note, source: e.source || 'manual', hash: K.txHash(e.date, amt, e.merchant), createdAt: e.createdAt || t, updatedAt: t };
     let toPersonal = false;
     mutate(s => {
@@ -1059,7 +1100,7 @@
     UI.draftShow = DRAFT_PAGE;
     // in-file duplicates
     const seen = new Set();
-    drafts.forEach(d => { if (seen.has(d.hash)) { d.dup = true; d.include = false; } seen.add(d.hash); });
+    drafts.forEach(d => { const k = d.hash + '|' + (d.time || ''); if (seen.has(k)) { d.dup = true; d.include = false; } seen.add(k); });
     drafts.sort((a, b) => b.date.localeCompare(a.date));
     // Foreign-currency rows: convert each at the ECB rate of its own day (manual rate below only where none is found)
     for (const c of [...new Set(drafts.filter(d => d.currency && d.currency !== s.currency).map(d => d.currency))]) {
@@ -1069,6 +1110,12 @@
       drafts.forEach(d => { if (d.currency === c) d.rate = fxOn(c, s.currency, d.date); });
     }
     UI.importBusy = '';
+    // Every row starts Shared (the app's own skips: duplicates, transfers/top-ups, money in). "Not sure" = business/software-looking,
+    // uncategorised, or a shop this space has never seen (once it has some history).
+    const known = new Set([...txs(s), ...(personal() ? txs(personal()) : [])].map(t => (t.merchant || '').toLowerCase()));
+    drafts.forEach(x => { x.auto = !x.include; setChoice(x, x.include ? 'shared' : 'skip'); x.cash = false;
+      x.unsure = !x.auto && x.kind === 'expense' && (IMPORT_BIZ.test(x.merchant + ' ' + x.desc) || ['other', 'subscriptions'].includes(x.category) || (known.size >= 30 && !known.has(x.merchant.toLowerCase()))); });
+    UI.dFilter = 'all';
     UI.drafts = drafts.length ? drafts : null;
     UI.draftPayer = UI.draftPayer || meId(s);
     render();
@@ -1089,7 +1136,7 @@
         const id = uid();
         s.tx[id] = { id, kind: d.kind, date: d.date, amount, merchant: d.merchant, desc: d.desc, currency: s.currency, origAmount: foreign ? d.amount : null, origCurrency: foreign ? d.currency : null, rate: foreign ? +rate.toFixed(6) : undefined,
           category: d.category, paidBy: payer, toMember: null, split: d.kind === 'expense' ? { mode: d.split, members: members(s).map(m => m.id), parts: {} } : null,
-          note: '', source: 'import:' + d.bank, hash: d.hash, createdAt: t + i, updatedAt: t };
+          note: '', source: 'import:' + d.bank, hash: d.hash, createdAt: t + i, updatedAt: t, ...(d.cash ? { cash: true } : {}), ...(d.time ? { time: d.time } : {}) };
         if (d.catChanged && d.merchant.length >= 3) learnRule(s, d.merchant, d.category);
         if (d.kind === 'expense' && d.split === 'personal') { moveToPersonal(s, id); priv++; }
       });
@@ -1161,11 +1208,28 @@
     share: async () => { const email = $('#shareEmail').value.trim(); if (!/@/.test(email)) return toast('Enter an email'); try { await K.sync.share(space().driveFileId, email, inviteLink(space())); toast('Invite sent to ' + email); $('#shareEmail').value = ''; } catch (e) { toast(e.message); } },
     copyInvite: async () => { const url = inviteLink(space()); if (navigator.share) { try { await navigator.share({ title: 'Join me on EvenSquare', text: 'Our shared finances on EvenSquare:', url }); } catch (_) {} } else { await navigator.clipboard.writeText(url); toast('Invite link copied'); } },
     backup: () => { const s = space(); download(`evensquare-${s.name.replace(/\W+/g, '-')}-${today()}.json`, JSON.stringify(K.exportable(s), null, 1), 'application/json'); },
-    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { let d; try { d = K.clean(JSON.parse(await i.files[0].text())); } catch (_) { throw new Error('Not an EvenSquare backup'); } DB.spaces[d.id] = DB.spaces[d.id] ? K.mergeSpaces(DB.spaces[d.id], d).merged : d; if (DB.removed) delete DB.removed[d.id]; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
+    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { let d; try { d = K.clean(JSON.parse(await i.files[0].text())); } catch (_) { throw new Error('Not an EvenSquare backup'); } DB.spaces[d.id] = DB.spaces[d.id] ? mergeKeep(DB.spaces[d.id], d) : d; if (DB.removed) delete DB.removed[d.id]; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
     deleteSpace: () => { const s = space(); if (prompt(`Type the space name to delete it from this device:\n${s.name}`) !== s.name) return; delete DB.spaces[s.id]; (DB.removed ||= {})[s.id] = Date.now(); LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null; persist(); persistLoc(); render(); toast('Deleted from this device (Drive file kept)'); },
-    exportCsv: () => { const s = space(); const rows = [['Date', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Original amount', 'Original currency', 'Rate', 'Paid with', 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.origCurrency ? (+t.origAmount).toFixed(2) : '', t.origCurrency || '', t.origCurrency ? (t.rate || (t.amount / t.origAmount)).toFixed(4) : '', t.cash ? 'Cash' : '', t.note || '']); }); download(`evensquare-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
+    exportCsv: () => { const s = space(); const rows = [['Date', 'Time', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Original amount', 'Original currency', 'Rate', 'Paid with', 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.time || '', t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.origCurrency ? (+t.origAmount).toFixed(2) : '', t.origCurrency || '', t.origCurrency ? (t.rate || (t.amount / t.origAmount)).toFixed(4) : '', t.cash ? 'Cash' : '', t.note || '']); }); download(`evensquare-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
     cancelImport: () => { UI.drafts = null; render(); },
+    setShowTimes: el => { LOC.showTimes = el.dataset.v === '1'; persistLoc(); render(); },
+    setImportOrder: el => { LOC.importOrder = el.dataset.v; persistLoc(); render(); },
     draftMore: () => { UI.draftShow = (UI.draftShow || DRAFT_PAGE) + DRAFT_PAGE; render(); },
+    draftChoice: el => { setChoice(UI.drafts[+el.dataset.i], el.dataset.v); draftUpdate(+el.dataset.i); },
+    draftCash: el => { const x = UI.drafts[+el.dataset.i]; x.cash = !x.cash; draftUpdate(+el.dataset.i); },
+    draftFilter: el => { UI.dFilter = el.dataset.v; UI.draftShow = DRAFT_PAGE; render(); },
+    draftAll: el => {
+      const x = UI.drafts[+el.dataset.i], m = x.merchant.toLowerCase(), same = UI.drafts.filter(y => !y.auto && y.merchant.toLowerCase() === m);
+      const label = { shared: 'Shared', personal: 'Personal', skip: 'Skip' }[x.choice];
+      if (same.length < 2) return toast('No other rows from this shop');
+      if (!confirm(`Set all ${same.length} rows from “${x.merchant}” to ${label}?`)) return;
+      same.forEach(y => setChoice(y, x.choice === 'personal' && y.kind !== 'expense' ? 'shared' : x.choice)); render();
+    },
+    draftBulk: el => {
+      const v = el.dataset.v, list = UI.drafts.filter(y => draftIn(y, UI.dFilter || 'all'));
+      if (list.length > 20 && !confirm(`Set all ${list.length} rows in this view to ${{ shared: 'Shared', personal: 'Personal', skip: 'Skip' }[v]}?`)) return;
+      list.forEach(y => setChoice(y, v === 'personal' && y.kind !== 'expense' ? y.choice : v)); render();
+    },
     doImport,
     bulkSplit: el => { UI.drafts.forEach(d => { if (d.include && d.kind === 'expense') d.split = el.dataset.v; }); render(); },
     bulkSel: el => { const v = el.dataset.v; UI.drafts.forEach(d => d.include = v === 'all' ? true : v === 'none' ? false : (d.kind === 'expense' && !d.dup && !d.internal)); render(); },
@@ -1211,7 +1275,7 @@
     if (t.id === 'fileIn' && t.files.length) handleFiles([...t.files]);
     if (t.id === 'tCur' && ED) { readTxForm(); ED.cur = t.value; ED.rate = ''; ED.rateManual = false; ED.rateSrc = ''; drawTx(); }
     if (t.id === 'tDate' && ED && isForeign(s, ED) && (ED.rateSrc || !ED.rateManual)) { ED.date = t.value || today(); ED.rateManual = false; fxFill(); }
-    if (t.id === 'draftPayer') { UI.draftPayer = t.value; if (t.value !== meId(s)) UI.drafts.forEach(x => { if (x.split === 'personal') x.split = 'equal'; }); render(); }
+    if (t.id === 'draftPayer') { UI.draftPayer = t.value; if (t.value !== meId(s)) UI.drafts.forEach(x => { if (x.choice === 'personal') setChoice(x, 'shared'); }); render(); }
     if (t.classList.contains('d-inc')) { UI.drafts[+t.dataset.i].include = t.checked; render(); }
     if (t.classList.contains('d-split')) UI.drafts[+t.dataset.i].split = t.value;
     if (t.classList.contains('d-cat')) { // apply to all rows of the same merchant

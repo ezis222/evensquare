@@ -621,7 +621,7 @@
     const foreign = [...new Set(d.filter(x => x.currency && x.currency !== s.currency).map(x => x.currency))];
     const conv = x => x.currency && x.currency !== s.currency ? x.amount * (x.rate || +s.rates?.[x.currency] || 0) : x.amount;
     const daily = foreign.filter(c => d.every(x => x.currency !== c || x.rate)), manual = foreign.filter(c => !daily.includes(c));
-    const counts = { dup: d.filter(x => x.dup).length, internal: d.filter(x => x.internal).length, inc: d.filter(x => x.kind === 'income').length, pdf: d.some(x => x.fromPdf) };
+    const counts = { hand: d.filter(x => x.existing?.kind === 'strong').length, maybe: d.filter(x => x.existing?.kind === 'weak').length, dup: d.filter(x => x.dup).length, internal: d.filter(x => x.internal).length, inc: d.filter(x => x.kind === 'income').length, pdf: d.some(x => x.fromPdf) };
     const f = UI.dFilter || 'all', newest = (LOC.importOrder || 'newest') === 'newest', showT = !!LOC.showTimes;
     const n = { all: 0, unsure: 0, personal: 0, skip: 0, auto: 0 };
     d.forEach(x => { if (x.auto) n.auto++; else { n.all++; if (x.unsure) n.unsure++; if (x.choice === 'personal') n.personal++; if (x.choice === 'skip') n.skip++; } });
@@ -633,13 +633,13 @@
     const row = i => { const x = d[i], fx = x.currency && x.currency !== s.currency, ok = draftChoices(s, x, multi, mine);
       return `<div class="dr ${x.unsure ? 'unsure' : ''} c-${x.choice}" data-row="${i}">
         <div class="dr-d">${x.date.slice(8)}.${x.date.slice(5, 7)}.${showT && x.time ? `<small>${x.time}</small>` : ''}</div>
-        <div class="dr-m"><span class="nm" title="${esc(x.desc)}">${x.unsure ? '<span class="dot" title="Not sure"></span>' : ''}${esc(x.merchant)}</span>${x.dup ? '<span class="tag warn">Duplicate</span>' : ''}${x.internal ? '<span class="tag">Transfer</span>' : ''}${x.kind === 'income' ? '<span class="tag good">In</span>' : ''}${x.auto ? '' : `<button class="lnk" data-act="draftAll" data-i="${i}" title="Use this row's choice for every row from this shop">all at this shop</button>`}</div>
+        <div class="dr-m"><span class="nm" title="${esc(x.desc)}">${x.unsure ? '<span class="dot" title="Not sure"></span>' : ''}${esc(x.merchant)}</span>${x.dup ? '<span class="tag warn">Duplicate</span>' : ''}${x.existing ? `<span class="tag warn" title="Matches ${esc(x.existing.label)}">${x.existing.kind === 'strong' ? 'Already added' : 'Maybe already added'}</span><small class="ex">matches ${esc(x.existing.label)}</small>` : ''}${x.internal ? '<span class="tag">Transfer</span>' : ''}${x.kind === 'income' ? '<span class="tag good">In</span>' : ''}${x.auto ? '' : `<button class="lnk" data-act="draftAll" data-i="${i}" title="Use this row's choice for every row from this shop">all at this shop</button>`}</div>
         <div class="dr-a ${x.kind === 'income' ? 'good' : ''}">${x.kind === 'income' ? '+' : ''}${fx && conv(x) ? fmt(conv(x)) + `<small>${esc(x.currency)} ${x.amount.toFixed(2)}</small>` : fmt(x.amount, x.currency || s.currency)}</div>
         <select class="input d-cat" data-i="${i}" aria-label="Category">${catOpts.map(c => `<option value="${c.id}" ${x.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select>
         <button class="chip d-cash ${x.cash ? 'on' : ''}" data-act="draftCash" data-i="${i}" aria-pressed="${!!x.cash}" title="Paid in cash">💵<span class="hide-d"> Cash</span></button>
         <div class="seg d-ch">${ok.map(([v, l]) => `<button data-act="draftChoice" data-i="${i}" data-v="${v}" class="${x.choice === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`; };
     const F = [['all', 'All', n.all], ['unsure', 'Not sure', n.unsure], ['personal', multi ? 'Personal' : '', n.personal], ['skip', 'Skipped', n.skip], ['auto', 'Skipped by the app', n.auto]].filter(x => x[1]);
-    return `<div class="page-head"><div><h1>Review import</h1><div class="sub">${d.length} rows from ${esc([...new Set(d.map(x => x.bank))].join(', '))} · the app set aside ${counts.dup} duplicates, ${counts.internal} transfers/top-ups and ${counts.inc} incoming (filter “Skipped by the app”).</div></div>
+    return `<div class="page-head"><div><h1>Review import</h1><div class="sub">${d.length} rows from ${esc([...new Set(d.map(x => x.bank))].join(', '))} · the app set aside ${counts.dup} duplicates, ${counts.hand} already typed in by hand, ${counts.internal} transfers/top-ups and ${counts.inc} incoming (filter “Skipped by the app”)${counts.maybe ? ` · ${counts.maybe} may already be typed in (yellow, set to Skip)` : ''}.</div></div>
         <div class="row"><button class="btn" data-act="cancelImport">Cancel</button><button class="btn primary" data-act="doImport" id="draftGo" ${sel.length ? '' : 'disabled'}>${icon('check')} Import ${sel.length}</button></div></div>
       ${counts.pdf ? `<div class="card" style="margin-bottom:12px;background:var(--warn-soft);border-color:transparent"><b>PDF import is best-effort.</b> Please check amounts and signs — CSV/Excel exports are more reliable.</div>` : ''}
       <div class="card" style="margin-bottom:12px"><div class="row" style="gap:18px;align-items:flex-end">
@@ -655,6 +655,53 @@
   }
   // ---- import review helpers: every draft has choice 'shared' | 'personal' | 'skip' (include/split follow it) ----
   const IMPORT_BIZ = /etsy|fiverr|skool|udemy|coursera|openai|chatgpt|\bclaude\b|anthropic|midjourney|canva|adobe|hostinger|namecheap|godaddy|google|apple\.com|icloud|shopify|upwork|kittl|creative ?fabrica|erank|everbee|trading ?212|kucoin|binance|coinbase|mindvalley|notion|github|zapier|software|hosting|domain|\.ai\b|\.io\b/i;
+  // ---- entries already typed by hand: a bank row with the same amount within 2 days (each entry matches one row) ----
+  const normShop = t => String(t || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ');
+  function sameShop(a, b) {
+    const GENERIC = /^(bar|bars|cafe|caffe|coffee|restaurant|restaurante|ristorante|resto|pizzeria|trattoria|bistro|brasserie|shop|store|market|markt|marche|supermarket|kiosk|the|and|und|les|des|del|della|sarl|gmbh|ltd|llc|inc|srl|sas|sia|uab|card|payment|purchase|pos)$/;
+    const toks = t => t.split(' ').filter(w => w.length >= 3 && !GENERIC.test(w));
+    const x = normShop(a), y = normShop(b), xs = x.replace(/ /g, ''), ys = y.replace(/ /g, '');
+    return toks(x).some(w => ys.includes(w.slice(0, 4))) || toks(y).some(w => xs.includes(w.slice(0, 4)));
+  }
+  function markExisting(s, drafts, payer) {
+    const me = meId(s), pool = [], usedUp = new Map(UI.dupUsed || []);
+    const take = t => { const n = usedUp.get(t.hash) || 0; if (n > 0) { usedUp.set(t.hash, n - 1); return false; } return true; };
+    txs(s).forEach(t => { if (t.kind === 'expense' && take(t) && t.paidBy === payer) pool.push({ t, where: '' }); });
+    if (personal()) txs(personal()).forEach(t => { if (t.kind === 'expense' && take(t) && payer === me) pool.push({ t, where: ' · My spending' }); });
+    const day = d => Date.parse(d + 'T12:00:00Z') / 864e5, cands = [];
+    const conv = x => x.currency && x.currency !== s.currency ? x.amount * (x.rate || +s.rates?.[x.currency] || 0) : x.amount;
+    drafts.forEach((x, i) => {
+      x.existing = null;
+      if (x.kind !== 'expense' || x.dup || x.internal) return;
+      const a = r2(conv(x)); if (!a) return;
+      pool.forEach((p, j) => {
+        const dd = Math.abs(day(p.t.date) - day(x.date)); if (dd > 2) return;
+        const cents = Math.round(Math.abs(p.t.amount - a) * 100), sim = sameShop(x.merchant + ' ' + x.desc, (p.t.merchant || '') + ' ' + (p.t.desc || ''));
+        if (cents <= 1) cands.push([dd + (sim ? 0 : 0.5), i, j, sim ? 'strong' : 'weak']);
+        else if (sim && cents <= Math.max(100, Math.round(a * 5))) cands.push([3 + dd + cents / 100, i, j, 'weak']); // typed rounded
+      });
+    });
+    cands.sort((a, b) => a[0] - b[0]);
+    const usedD = new Set(), usedT = new Set();
+    for (const [, i, j, kind] of cands) {
+      if (usedD.has(i) || usedT.has(j)) continue; usedD.add(i); usedT.add(j);
+      const t = pool[j].t;
+      const nm = String(t.merchant || t.desc || 'Entry'); drafts[i].existing = { kind, label: `${nm.length > 40 ? nm.slice(0, 39) + '…' : nm} ${fmt(t.amount)} on ${t.date.slice(8)}.${t.date.slice(5, 7)}.${pool[j].where}` };
+    }
+  }
+  // (re)apply the result: a clear match is set aside like a duplicate, a possible match starts as Skip and shows as Not sure
+  function applyExisting(drafts) {
+    drafts.forEach(x => {
+      const strong = x.existing?.kind === 'strong', wasAuto = x.auto;
+      x.auto = x.autoBase || strong;
+      if (x.auto && !wasAuto) setChoice(x, 'skip');
+      else if (!x.auto && wasAuto) setChoice(x, x.existing ? 'skip' : 'shared');
+      else if (x.existing && !x.existingSeen && !x.userSet) setChoice(x, 'skip');
+      else if (!x.existing && x.existingSeen && x.choice === 'skip' && !x.userSet) setChoice(x, 'shared'); // payer changed: no match any more
+      x.existingSeen = !!x.existing;
+      x.unsure = !x.auto && (x.unsureBase || !!x.existing);
+    });
+  }
   function setChoice(x, c) { x.choice = c; x.include = c !== 'skip'; x.split = c === 'personal' ? 'personal' : 'equal'; }
   function draftIn(x, f) { return f === 'auto' ? x.auto : !x.auto && (f === 'all' || (f === 'unsure' && x.unsure) || (f === 'personal' && x.choice === 'personal') || (f === 'skip' && x.choice === 'skip')); }
   function draftChoices(s, x, multi, mine) {
@@ -1098,6 +1145,14 @@
       }
     } finally { UI.importBusy = ''; }
     UI.draftShow = DRAFT_PAGE;
+    // earlier entries: each cancels at most one bank row with the same date/amount/shop (two real coffees are two rows)
+    UI.dupUsed = new Map(); const left = new Map(); [...txs(s), ...(personal() ? txs(personal()) : [])].forEach(t => left.set(t.hash, (left.get(t.hash) || 0) + 1));
+    drafts.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+    drafts.forEach(d => {
+      if (!d.dup) return;
+      const k = left.get(d.hash) > 0 ? d.hash : left.get(d.altHash) > 0 ? d.altHash : null;
+      if (k) { left.set(k, left.get(k) - 1); UI.dupUsed.set(k, (UI.dupUsed.get(k) || 0) + 1); } else { d.dup = false; d.include = d.kind === 'expense' && !d.internal; }
+    });
     // in-file duplicates
     const seen = new Set();
     drafts.forEach(d => { const k = d.hash + '|' + (d.time || ''); if (seen.has(k)) { d.dup = true; d.include = false; } seen.add(k); });
@@ -1113,11 +1168,12 @@
     // Every row starts Shared (the app's own skips: duplicates, transfers/top-ups, money in). "Not sure" = business/software-looking,
     // uncategorised, or a shop this space has never seen (once it has some history).
     const known = new Set([...txs(s), ...(personal() ? txs(personal()) : [])].map(t => (t.merchant || '').toLowerCase()));
-    drafts.forEach(x => { x.auto = !x.include; setChoice(x, x.include ? 'shared' : 'skip'); x.cash = false;
-      x.unsure = !x.auto && x.kind === 'expense' && (IMPORT_BIZ.test(x.merchant + ' ' + x.desc) || ['other', 'subscriptions'].includes(x.category) || (known.size >= 30 && !known.has(x.merchant.toLowerCase()))); });
+    drafts.forEach(x => { x.autoBase = x.auto = !x.include; setChoice(x, x.include ? 'shared' : 'skip'); x.cash = false;
+      x.unsureBase = x.unsure = !x.auto && x.kind === 'expense' && (IMPORT_BIZ.test(x.merchant + ' ' + x.desc) || ['other', 'subscriptions'].includes(x.category) || (known.size >= 30 && !known.has(x.merchant.toLowerCase()))); });
+    markExisting(s, drafts, UI.draftPayer || meId(s)); applyExisting(drafts);
     UI.dFilter = 'all';
     UI.drafts = drafts.length ? drafts : null;
-    UI.draftPayer = UI.draftPayer || meId(s);
+    UI.draftPayer = meId(s);
     render();
     if (drafts.length) toast(`${drafts.length} rows read · ${drafts.filter(d => d.include).length} pre-selected`);
   }
@@ -1215,7 +1271,7 @@
     setShowTimes: el => { LOC.showTimes = el.dataset.v === '1'; persistLoc(); render(); },
     setImportOrder: el => { LOC.importOrder = el.dataset.v; persistLoc(); render(); },
     draftMore: () => { UI.draftShow = (UI.draftShow || DRAFT_PAGE) + DRAFT_PAGE; render(); },
-    draftChoice: el => { setChoice(UI.drafts[+el.dataset.i], el.dataset.v); draftUpdate(+el.dataset.i); },
+    draftChoice: el => { const x = UI.drafts[+el.dataset.i]; setChoice(x, el.dataset.v); x.userSet = true; draftUpdate(+el.dataset.i); },
     draftCash: el => { const x = UI.drafts[+el.dataset.i]; x.cash = !x.cash; draftUpdate(+el.dataset.i); },
     draftFilter: el => { UI.dFilter = el.dataset.v; UI.draftShow = DRAFT_PAGE; render(); },
     draftAll: el => {
@@ -1223,12 +1279,12 @@
       const label = { shared: 'Shared', personal: 'Personal', skip: 'Skip' }[x.choice];
       if (same.length < 2) return toast('No other rows from this shop');
       if (!confirm(`Set all ${same.length} rows from “${x.merchant}” to ${label}?`)) return;
-      same.forEach(y => setChoice(y, x.choice === 'personal' && y.kind !== 'expense' ? 'shared' : x.choice)); render();
+      same.forEach(y => { setChoice(y, x.choice === 'personal' && y.kind !== 'expense' ? 'shared' : x.choice); y.userSet = true; }); render();
     },
     draftBulk: el => {
       const v = el.dataset.v, list = UI.drafts.filter(y => draftIn(y, UI.dFilter || 'all'));
       if (list.length > 20 && !confirm(`Set all ${list.length} rows in this view to ${{ shared: 'Shared', personal: 'Personal', skip: 'Skip' }[v]}?`)) return;
-      list.forEach(y => setChoice(y, v === 'personal' && y.kind !== 'expense' ? y.choice : v)); render();
+      list.forEach(y => { setChoice(y, v === 'personal' && y.kind !== 'expense' ? y.choice : v); y.userSet = true; }); render();
     },
     doImport,
     bulkSplit: el => { UI.drafts.forEach(d => { if (d.include && d.kind === 'expense') d.split = el.dataset.v; }); render(); },
@@ -1275,7 +1331,7 @@
     if (t.id === 'fileIn' && t.files.length) handleFiles([...t.files]);
     if (t.id === 'tCur' && ED) { readTxForm(); ED.cur = t.value; ED.rate = ''; ED.rateManual = false; ED.rateSrc = ''; drawTx(); }
     if (t.id === 'tDate' && ED && isForeign(s, ED) && (ED.rateSrc || !ED.rateManual)) { ED.date = t.value || today(); ED.rateManual = false; fxFill(); }
-    if (t.id === 'draftPayer') { UI.draftPayer = t.value; if (t.value !== meId(s)) UI.drafts.forEach(x => { if (x.choice === 'personal') setChoice(x, 'shared'); }); render(); }
+    if (t.id === 'draftPayer') { UI.draftPayer = t.value; if (t.value !== meId(s)) UI.drafts.forEach(x => { if (x.choice === 'personal') setChoice(x, 'shared'); }); markExisting(s, UI.drafts, t.value); applyExisting(UI.drafts); render(); }
     if (t.classList.contains('d-inc')) { UI.drafts[+t.dataset.i].include = t.checked; render(); }
     if (t.classList.contains('d-split')) UI.drafts[+t.dataset.i].split = t.value;
     if (t.classList.contains('d-cat')) { // apply to all rows of the same merchant

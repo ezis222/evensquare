@@ -311,10 +311,11 @@
       if (/^ATM$/i.test(r.type)) category = space.categories.cash ? 'cash' : category;
       const kind = r.amount > 0 ? 'income' : 'expense';
       const hash = K.txHash(r.date, Math.abs(r.amount), merchant);
-      const dup = existingHashes.has(hash) || (!!r.altDate && r.altDate !== r.date && existingHashes.has(K.txHash(r.altDate, Math.abs(r.amount), merchant)));
+      const altHash = r.altDate && r.altDate !== r.date ? K.txHash(r.altDate, Math.abs(r.amount), merchant) : '';
+      const dup = existingHashes.has(hash) || (!!altHash && existingHashes.has(altHash));
       return {
         key: Math.random().toString(36).slice(2), date: r.date, time: r.time || '', desc: r.desc, merchant, amount: Math.abs(r.amount), signed: r.amount,
-        currency: r.currency || space.currency, category, kind, internal, dup, bank: r.bank, fromPdf: !!r.fromPdf, hash,
+        currency: r.currency || space.currency, category, kind, internal, dup, altHash, bank: r.bank, fromPdf: !!r.fromPdf, hash,
         include: !dup && !internal && kind === 'expense', split: 'equal',
       };
     });

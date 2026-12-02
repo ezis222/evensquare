@@ -8,12 +8,13 @@ Live: https://ezis222.github.io/evensquare/ · Privacy: [privacy.html](privacy.h
 ## For users (a few clicks)
 1. **Open the link and install it**
    - Windows / Mac with Chrome or Edge: click the install icon in the address bar (or Settings → *Install app*).
-   - iPhone / iPad: Safari → Share → *Add to Home Screen*.
+   - iPhone / iPad: Safari or Chrome → Share → *Add to Home Screen* (Chrome needs iOS 16.4+). Then open it from the home-screen icon: it keeps its own data, separate from the browser.
+   - Already use EvenSquare on another device? On the welcome screen tap **Sign in with Google**, pick your account, then tap your space.
    - Mac Safari: File → *Add to Dock*.
 2. **Create a space** (names of the people) → tap **Connect Google Drive** → pick your Google account → *Allow*.
    EvenSquare can only see the files it creates (Google's `drive.file` permission).
 3. **Invite**: Settings → Google Drive sync → enter your partner's Gmail → *Invite*. They get an email with the invite link.
-   They open the link (on iPhone: in Safari), sign in, tap the shared file, then *Select*. Done — they can install the app afterwards.
+   They open the link (on iPhone: in Safari or Chrome), sign in, tap the shared file, then *Select*. Done — they can install the app afterwards.
 
 Other bits: *Try with sample data* on the welcome screen, import bank statements (Revolut, UBS, any CSV/XLSX, PDF best-effort), recurring expenses (choose **Repeat** when adding; manage in Settings → Recurring), **Monthly summary** on the dashboard (print / PDF / copy as text), private "My spending" (stored in your own private Drive file, never shared), press **N** to add an expense, Settings → *Export backup* for a JSON backup. No account, no subscription, no limits, no ads.
 

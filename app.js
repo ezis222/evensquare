@@ -390,6 +390,8 @@
     // invite link: #/join/<driveFileId>
     const jm = location.hash.match(/^#\/join\/([-\w]{20,})/);
     if (jm) { history.replaceState(null, '', location.pathname + location.search + '#/dashboard'); render(); openJoin(jm[1]); return; }
+    // back from Google sign-in started on the welcome screen ("Already use EvenSquare?")
+    if (location.hash === '#/signin') { history.replaceState(null, '', location.pathname + location.search + '#/dashboard'); render(); openJoin(undefined, true); return; }
     renderShell();
     const s = space(), m = $('#main');
     if (!s || !sharedSpace()) { m.innerHTML = vOnboarding(); return; }
@@ -407,6 +409,7 @@
       <h1 style="margin:18px 0 6px">Money, together.</h1>
       <p class="muted" style="margin:0 0 14px">EvenSquare keeps shared spending simple: add or import expenses, see who owes whom each month, settle up in one tap. Your data stays on your devices and your own Google Drive.</p>
       <div class="promise"><span>No account</span><span>No subscription</span><span>No limits</span><span>No ads</span></div>
+      <button class="btn" data-act="signIn" style="margin:0 auto 14px;display:flex;max-width:100%;white-space:normal;text-align:center">${icon('cloud')} Already use EvenSquare? Sign in with Google</button>
       <div class="card stack" style="display:flex;flex-direction:column;gap:16px">
         <label class="field"><span>Space name</span><input class="input" id="onName" value="Our finances" placeholder="e.g. Home, Ski trip, Family"></label>
         <label class="field"><span>Currency</span><select class="input" id="onCur">${CURRENCIES.map(c => `<option>${c}</option>`).join('')}</select></label>
@@ -934,14 +937,15 @@
 
   // Join flow. fileId comes from an invite link (#/join/<id>). Sign-in and the picker both need a click,
   // so every step is a button in the modal.
-  async function openJoin(fileId) {
+  // signIn: opened from "Already use EvenSquare?" — same flow, it lists your own spaces as well as shared ones.
+  async function openJoin(fileId, signIn) {
     if (!K.sync.configured()) { toast('Sync is not set up on this copy of EvenSquare yet'); return; }
     UI.joinId = fileId || '';
     await K.sync.ready(); // back from Google sign-in: wait until the sign-in code has been swapped
-    const head = `<div class="modal-h"><h2>${fileId ? 'You’re invited 🎉' : 'Join a shared space'}</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>`;
+    const head = `<div class="modal-h"><h2>${fileId ? 'You’re invited 🎉' : signIn ? 'Sign in' : 'Join a shared space'}</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>`;
     if (!K.sync.canSync()) {
-      openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">${fileId ? 'Someone shared an EvenSquare space with you. ' : ''}Sign in with the Google account the invite was sent to.</p>
-        <button class="btn primary" data-act="joinConnect" data-id="${fileId || ''}">${icon('cloud')} Continue with Google</button></div>`);
+      openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">${signIn ? 'Sign in with the Google account you use EvenSquare with. Your spaces come back from your Google Drive.' : `${fileId ? 'Someone shared an EvenSquare space with you. ' : ''}Sign in with the Google account the invite was sent to.`}</p>
+        <button class="btn primary" data-act="joinConnect" data-id="${fileId || ''}" ${signIn ? 'data-signin="1"' : ''}>${icon('cloud')} Continue with Google</button></div>`);
       return;
     }
     if (fileId) {
@@ -949,7 +953,7 @@
         <button class="btn primary" data-act="joinPick" data-id="${fileId}">Open the shared space ${icon('arrow')}</button></div>`);
       return;
     }
-    openModal(`${head}<div class="stack" id="joinBody"><p class="muted">Looking for spaces shared with ${esc(K.sync.email)}…</p></div>`);
+    openModal(`${head}<div class="stack" id="joinBody"><p class="muted">${signIn ? 'Looking for your spaces' : 'Looking for spaces shared with'} ${esc(K.sync.email)}…</p></div>`);
     let files = [];
     try { files = await K.sync.listShared(); } catch (e) { console.warn(e); }
     const known = new Set(Object.values(DB.spaces).map(s => s.driveFileId));
@@ -1068,7 +1072,8 @@
       location.hash = '#/dashboard'; render(); toast('Space created ✓');
     },
     joinSpace: () => openJoin(),
-    joinConnect: async el => { const id = el.dataset.id || ''; try { await K.sync.connect(true, id ? '#/join/' + id : '#/dashboard'); closeModal(); render(); openJoin(id || undefined); } catch (e) { if (!/Opening/.test(e.message)) toast(e.message); } },
+    signIn: () => openJoin(undefined, true),
+    joinConnect: async el => { const id = el.dataset.id || '', si = !!el.dataset.signin; try { await K.sync.connect(true, id ? '#/join/' + id : si ? '#/signin' : '#/dashboard'); closeModal(); render(); openJoin(id || undefined, si); } catch (e) { if (!/Opening/.test(e.message)) toast(e.message); } },
     joinPick: el => joinPick(el.dataset.id),
     install: () => installApp(),
     joinFile: el => { const id = el.dataset.id || ($('#joinCode') && $('#joinCode').value.trim()); if (id) joinFile(id); },

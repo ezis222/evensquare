@@ -1,4 +1,4 @@
-/* EvenSquare — design system: deep emerald + champagne, Instrument Serif (display) + Geist (UI) */
+/* EvenSquare — design system: deep emerald + champagne, Newsreader (titles) + Geist (UI and numbers) */
 :root {
   color-scheme: light;
   --bg: #f6f4ef; --surface: #fffefb; --surface-2: #f1eee7; --surface-3: #e9e5dc; --line: #e6e1d6; --line-2: #d9d3c6;
@@ -13,7 +13,7 @@
   --shadow-lg: 0 2px 6px rgba(15, 22, 19, .06), 0 30px 70px -24px rgba(15, 22, 19, .35);
   --glass: rgba(255, 254, 251, .78);
   --r: 20px; --r-sm: 12px;
-  --serif: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  --serif: 'Newsreader', 'Iowan Old Style', Georgia, serif;
   --sans: 'Geist', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
@@ -50,7 +50,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; }
 :focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 h1, h2, h3 { margin: 0; }
-h1, h2 { font-family: var(--serif); font-weight: 400; letter-spacing: -.01em; }
+h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -.005em; }
 h1 { font-size: 40px; line-height: 1.05; } h2 { font-size: 24px; line-height: 1.2; }
 h3 { font-size: 15px; font-family: var(--sans); font-weight: 600; letter-spacing: -.005em; }
 .muted { color: var(--muted); } .small { font-size: 13px; } .num { font-variant-numeric: tabular-nums; }
@@ -60,7 +60,7 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 /* layout */
 #app { display: grid; grid-template-columns: 256px 1fr; min-height: 100vh; }
 .sidebar { position: sticky; top: 0; height: 100vh; padding: 26px 18px 18px; display: flex; flex-direction: column; gap: 20px; border-right: 1px solid var(--line); background: var(--bg); }
-.brand { display: flex; align-items: center; gap: 11px; font-family: var(--serif); font-size: 27px; font-weight: 400; letter-spacing: -.01em; padding: 0 8px; }
+.brand { display: flex; align-items: center; gap: 11px; font-family: var(--serif); font-size: 25px; font-weight: 500; letter-spacing: -.005em; padding: 0 8px; }
 .brand img { width: 34px; height: 34px; border-radius: 10px; box-shadow: 0 6px 16px -8px rgba(15, 61, 50, .6); }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; }
 .sidebar nav a { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; text-decoration: none; color: var(--ink-2); font-weight: 500; font-size: 14.5px; transition: background .2s var(--ease), color .2s var(--ease); }
@@ -87,7 +87,7 @@ main { padding: 40px 48px 120px; max-width: 1280px; width: 100%; margin: 0 auto;
 .card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
 .card-h h3 { font-size: 15px; }
 .kpi .label { color: var(--muted); font-size: 11.5px; font-weight: 500; text-transform: uppercase; letter-spacing: .09em; }
-.kpi .value { font-family: var(--serif); font-size: 36px; font-weight: 400; line-height: 1.1; margin-top: 10px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.kpi .value { font-family: var(--sans); font-size: 32px; font-weight: 500; line-height: 1.1; margin-top: 10px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .kpi .delta { font-size: 12.5px; margin-top: 6px; }
 
 .hero { color: var(--hero-ink); border: 0; position: relative; overflow: hidden; isolation: isolate;
@@ -96,7 +96,7 @@ main { padding: 40px 48px 120px; max-width: 1280px; width: 100%; margin: 0 auto;
 .hero::before { content: ''; position: absolute; inset: 0 22px auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(215, 187, 131, .7), transparent); }
 .hero::after { content: ''; position: absolute; right: -90px; top: -90px; width: 280px; height: 280px; border-radius: 50%; border: 1px solid rgba(215, 187, 131, .3); outline: 1px solid rgba(215, 187, 131, .12); outline-offset: 22px; z-index: -1; }
 .hero .label { color: #d7bb83; font-size: 11.5px; font-weight: 500; text-transform: uppercase; letter-spacing: .12em; }
-.hero .big { font-family: var(--serif); font-size: 46px; line-height: 1.08; margin: 10px 0 6px; letter-spacing: -.01em; }
+.hero .big { font-family: var(--sans); font-size: 40px; font-weight: 500; line-height: 1.12; margin: 10px 0 6px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .hero .muted { color: rgba(245, 239, 225, .62); }
 .hero .btn { background: rgba(255,255,255,.1); color: inherit; border-color: rgba(255,255,255,.14); backdrop-filter: blur(6px); }
 .hero .btn:hover { background: rgba(255,255,255,.18); }
@@ -178,7 +178,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .modal.wide { width: min(840px, 100%); }
 .modal-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
 .modal .stack { display: flex; flex-direction: column; gap: 18px; }
-.amount-in { font-family: var(--serif); font-size: 52px; line-height: 1.1; border: 0; background: transparent; width: 100%; outline: none; padding: 0; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.amount-in { font-family: var(--sans); font-weight: 500; font-size: 46px; line-height: 1.1; border: 0; background: transparent; width: 100%; outline: none; padding: 0; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .amount-in:focus { box-shadow: none; }
 .amount-wrap { display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid var(--line-2); padding-bottom: 8px; transition: border-color .2s var(--ease); }
 .amount-wrap:focus-within { border-color: var(--gold-2); }
@@ -256,7 +256,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 
 /* monthly summary */
 .sum-head { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-.sum-total { font-family: var(--serif); font-size: 46px; line-height: 1.1; margin: 4px 0; letter-spacing: -.01em; }
+.sum-total { font-family: var(--sans); font-weight: 500; font-size: 40px; line-height: 1.1; margin: 4px 0; letter-spacing: -.01em; }
 .sum-sec { padding: 14px 0; border-bottom: 1px solid var(--line); }
 .sum-sec:last-child { border-bottom: 0; }
 .sum-sec h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); font-weight: 500; margin: 0 0 8px; font-family: var(--sans); }

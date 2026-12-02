@@ -21,7 +21,7 @@ Full product spec: `PROJECT_PROMPT.md`. Current state and next step: `STATUS.md`
 | `import.js` | Bank statement parsing, cleaning, merchant detection, auto-categorisation (CH/EU keyword dictionary) |
 | `config.js` | Host config (Google Client ID, Picker key, optional `tokenServer`) |
 | `worker/` | Cloudflare Worker sign-in helper (code exchange + refresh), `wrangler.toml` |
-| `styles.css` | All styles (Fraunces + Inter, warm neutrals, sage accent, light/dark) |
+| `styles.css` | All styles (Newsreader (titles) + Geist (UI and numbers), warm neutrals, sage accent, light/dark) |
 | `manifest.webmanifest`, `sw.js`, `icon*.{svg,png}` | PWA install + offline |
 
 ## Conventions

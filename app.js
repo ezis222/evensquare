@@ -835,10 +835,22 @@
     s.rules[id] = { id, match, category, updatedAt: Date.now() };
   }
 
+  // Icon choices for categories (the box above the grid still accepts any emoji typed or pasted)
+  const EMOJI_GROUPS = [
+    ['Food & drink', '🛒🍎🥖🥩🧀🥗🍕🍔🍣🍝🍽️☕🍺🍷🥂🍰🍫🧃'],
+    ['Home', '🏠🛋️🛏️💡🔌🚿🧹🧺🔧🪴🔑📦🧴🪑🔥💧'],
+    ['Travel & car', '🚆🚌🚕🚲🛴⛽🚗🅿️✈️🧳🏨🏖️⛰️🗺️🚢🛣️'],
+    ['Shopping & style', '🛍️👕👗👟👜💄💍🎁🧸📱💻🎧📚🖥️⌚🕶️'],
+    ['Fun & sport', '🎿🏋️⚽🎾🏊🎬🎮🎵🎟️🎨🎲🎤🏕️🎳🧘🎭'],
+    ['Health & family', '💊🩺🦷👶🧒🐾🐶🐱💇🧼🩹🏥👓🧠❤️🎓'],
+    ['Money & bills', '💰💵💳🧾🛡️📈🏦📄📶📞🔁🪙💸🧮⚖️📅'],
+    ['Other', '📦🏷️⭐✨🔔🎉🌍🌱🔮🧩🎯🪄❓💬🚀🛠️'],
+  ].map(([n, str]) => [n, [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(str)].map(x => x.segment)]);
   function openCat(c) {
     const isNew = !c; c = c || { id: null, name: '', icon: '🏷️' };
     openModal(`<div class="modal-h"><h2>${isNew ? 'New' : 'Edit'} category</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>
-      <div class="stack"><div class="row"><input class="input" id="cIcon" value="${esc(c.icon)}" style="width:70px;text-align:center;font-size:20px" maxlength="4"><input class="input" id="cName" value="${esc(c.name)}" placeholder="Name" style="flex:1" autofocus></div>
+      <div class="stack"><div class="row"><input class="input" id="cIcon" value="${esc(c.icon)}" style="width:70px;text-align:center;font-size:20px" maxlength="8" aria-label="Icon"><input class="input" id="cName" value="${esc(c.name)}" placeholder="Name" style="flex:1" autofocus></div>
+      <div class="emoji-pick" aria-label="Choose an icon">${EMOJI_GROUPS.map(([n, list]) => `<div class="emoji-grp"><span>${n}</span><div>${list.map(e => `<button type="button" class="emoji ${e === c.icon ? 'on' : ''}" data-act="pickIcon" data-v="${e}" aria-label="${e}">${e}</button>`).join('')}</div></div>`).join('')}</div>
       <div class="row" style="justify-content:space-between">${!isNew && !['other', 'income'].includes(c.id) ? `<button class="btn danger" data-act="cDelete" data-id="${c.id}">${icon('trash')} Delete</button>` : '<span></span>'}<button class="btn primary" data-act="cSave" data-id="${c.id || ''}">Save</button></div></div>`);
   }
 
@@ -1061,6 +1073,7 @@
     delMember: el => { const s = space(), id = el.dataset.id; const used = txs(s).some(t => t.paidBy === id || t.toMember === id); if (!confirm(used ? 'This person has transactions. Hide them from lists? (history is kept)' : 'Remove this person?')) return; mutate(s => { s.members[id] = { ...s.members[id], deleted: true, updatedAt: Date.now() }; }); },
     addCat: () => openCat(null),
     editCat: el => openCat(space().categories[el.dataset.id]),
+    pickIcon: el => { $('#cIcon').value = el.dataset.v; modalDirty = true; $$('.emoji').forEach(b => b.classList.toggle('on', b === el)); },
     cSave: el => { const name = $('#cName').value.trim(); if (!name) return toast('Name it'); const ic = $('#cIcon').value.trim() || '🏷️'; mutate(s => { const id = el.dataset.id || uid(); s.categories[id] = { ...(s.categories[id] || { order: Object.keys(s.categories).length }), id, name, icon: ic, updatedAt: Date.now() }; }); closeModal(); },
     cDelete: el => { if (!confirm('Delete category? Its transactions move to Other.')) return; const id = el.dataset.id; mutate(s => { const t = Date.now(); s.categories[id] = { ...s.categories[id], deleted: true, updatedAt: t }; Object.values(s.tx).forEach(x => { if (x.category === id) { x.category = 'other'; x.updatedAt = t; } }); }); closeModal(); },
     delRule: el => mutate(s => { s.rules[el.dataset.id] = { ...s.rules[el.dataset.id], deleted: true, updatedAt: Date.now() }; }),

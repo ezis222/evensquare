@@ -612,7 +612,7 @@
       </div>
       ${UI.importNote ? `<p class="bad" style="margin-top:14px">${esc(UI.importNote)}</p>` : ''}`;
     }
-    const d = UI.drafts, sel = d.filter(x => x.include);
+    const d = UI.drafts, sel = d.filter(x => x.include), mine = (UI.draftPayer || meId(s)) === meId(s);
     const foreign = [...new Set(d.filter(x => x.currency && x.currency !== s.currency).map(x => x.currency))];
     const conv = x => x.currency && x.currency !== s.currency ? x.amount * (+s.rates?.[x.currency] || 0) : x.amount;
     const totalSel = sum(sel.filter(x => x.kind === 'expense'), conv);
@@ -622,7 +622,7 @@
       ${counts.pdf ? `<div class="card" style="margin-bottom:12px;background:var(--warn-soft);border-color:transparent"><b>PDF import is best-effort.</b> Please check amounts and signs — CSV/Excel exports are more reliable.</div>` : ''}
       <div class="card" style="margin-bottom:12px"><div class="row" style="gap:18px">
         ${multi ? `<label class="field"><span>Paid by (whose account is this?)</span><select class="input" id="draftPayer">${ms.map(m => `<option value="${m.id}" ${UI.draftPayer === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
-        <div class="field"><span>Set all selected to</span><div class="seg"><button data-act="bulkSplit" data-v="equal">Shared</button><button data-act="bulkSplit" data-v="personal">Personal</button></div></div>` : ''}
+        <div class="field"><span>Set all selected to</span><div class="seg"><button data-act="bulkSplit" data-v="equal">Shared</button>${mine ? '<button data-act="bulkSplit" data-v="personal">Personal</button>' : ''}</div>${mine ? '' : `<span class="muted small">Only ${esc(mem(s, UI.draftPayer).name)} can make items personal.</span>`}</div>` : ''}
         <div class="field"><span>Select</span><div class="seg"><button data-act="bulkSel" data-v="exp">Expenses</button><button data-act="bulkSel" data-v="all">All</button><button data-act="bulkSel" data-v="none">None</button></div></div>
         ${foreign.map(c => `<label class="field"><span>1 ${c} = ? ${s.currency}</span><input class="input rate-in" data-cur="${c}" type="number" step="0.0001" value="${s.rates?.[c] || ''}" placeholder="rate" style="width:120px"></label>`).join('')}
       </div></div>
@@ -631,7 +631,7 @@
         <td style="min-width:180px"><input class="input d-merch" data-i="${i}" value="${esc(x.merchant)}" title="${esc(x.desc)}"></td>
         <td class="r ${x.kind === 'income' ? 'good' : ''}" style="white-space:nowrap">${x.kind === 'income' ? '+' : ''}${fmt(x.amount, x.currency || s.currency)}</td>
         <td><select class="input d-cat" data-i="${i}">${cats(s).map(c => `<option value="${c.id}" ${x.category === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select></td>
-        ${multi ? `<td><select class="input d-split" data-i="${i}" ${x.kind === 'income' ? 'disabled' : ''}><option value="equal" ${x.split === 'equal' ? 'selected' : ''}>Shared</option><option value="personal" ${x.split === 'personal' ? 'selected' : ''}>Personal 🔒</option></select></td>` : ''}
+        ${multi ? `<td><select class="input d-split" data-i="${i}" ${x.kind === 'income' ? 'disabled' : ''}><option value="equal" ${x.split === 'equal' ? 'selected' : ''}>Shared</option>${mine ? `<option value="personal" ${x.split === 'personal' ? 'selected' : ''}>Personal 🔒</option>` : ''}</select></td>` : ''}
         <td>${x.dup ? '<span class="tag warn">Duplicate</span>' : ''}${x.internal ? '<span class="tag">Transfer</span>' : ''}${x.kind === 'income' ? '<span class="tag good">In</span>' : ''}</td></tr>`).join('')}
       </tbody></table></div>
       ${d.length > (UI.draftShow || DRAFT_PAGE) ? `<div class="row" style="justify-content:center;padding:14px"><span class="muted small">Showing ${(UI.draftShow || DRAFT_PAGE).toLocaleString()} of ${d.length.toLocaleString()} rows · the rest are imported too as ticked</span><button class="btn sm" data-act="draftMore">Show ${Math.min(DRAFT_PAGE, d.length - (UI.draftShow || DRAFT_PAGE))} more</button></div>` : ''}</div>`;
@@ -772,6 +772,9 @@
     const kinds = multi ? [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Payment']] : [['expense', 'Expense'], ['income', 'Income']];
     const catList = cats(s).filter(c => e.kind === 'income' ? true : c.id !== 'income');
     const sp = e.split;
+    // Only the person who paid may make an expense personal (it then moves to their private My spending).
+    const canPersonal = e.paidBy === meId(s);
+    const splitModes = [['equal', 'Equally'], ['shares', 'By shares'], ['exact', 'Exact'], ['personal', 'Personal']].filter(([k]) => k !== 'personal' || canPersonal || sp.mode === 'personal');
     let splitBody = '';
     if (e.kind === 'expense' && multi) {
       const amt = +e.amount || 0;
@@ -780,7 +783,8 @@
         const tot = sum(ms, m => +sp.parts[m.id] || 0);
         splitBody = `<div style="display:flex;flex-direction:column;gap:8px">${ms.map(m => `<div class="row" style="gap:8px">${avatar(m, 1)}<span style="flex:1">${esc(m.name)}</span><input class="input t-part" data-id="${m.id}" type="number" step="0.01" inputmode="decimal" value="${sp.parts[m.id] ?? ''}" placeholder="${sp.mode === 'shares' ? 'shares' : '0.00'}" style="width:120px"></div>`).join('')}</div>
           <div class="small ${sp.mode === 'exact' && Math.abs(tot - amt) > 0.009 ? 'bad' : 'muted'}">${sp.mode === 'exact' ? `${fmt(tot)} of ${fmt(amt)} assigned` : `e.g. 2 and 1 → 2/3 and 1/3`}</div>`;
-      } else splitBody = `<div class="muted small">Only ${esc(mem(s, e.paidBy).name)} pays — no one owes anything.</div>`;
+      } else splitBody = `<div class="muted small">${canPersonal ? 'Only you pay. It moves to My spending 🔒 and the others can’t see it.' : `Only ${esc(mem(s, e.paidBy).name)} pays — no one owes anything.`}</div>`;
+      if (!canPersonal && sp.mode !== 'personal') splitBody += `<div class="muted small">Only ${esc(mem(s, e.paidBy).name)} can make this personal.</div>`;
     }
     openModal(`<div class="modal-h"><h2>${e.id ? 'Edit' : 'New'} ${e.kind === 'transfer' ? 'payment' : e.kind}</h2><button class="btn icon" data-act="close" aria-label="Close">${icon('x')}</button></div>
       <div class="stack">
@@ -791,7 +795,7 @@
         ${e.kind !== 'transfer' ? `<div class="field"><span>Category</span><div class="chips">${catList.map(c => `<button class="chip ${e.category === c.id ? 'on' : ''}" data-act="tCat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div></div>` : ''}
         ${multi ? `<div class="field"><span>${e.kind === 'transfer' ? 'From' : e.kind === 'income' ? 'Received by' : 'Paid by'}</span><div class="chips">${ms.map(m => `<button class="chip ${e.paidBy === m.id ? 'on' : ''}" data-act="tPayer" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
         ${e.kind === 'transfer' ? `<div class="field"><span>To</span><div class="chips">${ms.filter(m => m.id !== e.paidBy).map(m => `<button class="chip ${e.toMember === m.id ? 'on' : ''}" data-act="tTo" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
-        ${e.kind === 'expense' && multi ? `<div class="field"><span>Split</span><div class="seg" style="align-self:flex-start;flex-wrap:wrap">${[['equal', 'Equally'], ['shares', 'By shares'], ['exact', 'Exact'], ['personal', 'Personal']].map(([k, l]) => `<button data-act="tSplit" data-v="${k}" class="${sp.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>${splitBody}</div>` : ''}
+        ${e.kind === 'expense' && multi ? `<div class="field"><span>Split</span><div class="seg" style="align-self:flex-start;flex-wrap:wrap">${splitModes.map(([k, l]) => `<button data-act="tSplit" data-v="${k}" class="${sp.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>${splitBody}</div>` : ''}
         ${!e.id && e.kind !== 'transfer' ? `<div class="field"><span>Repeat</span><div class="seg" style="align-self:flex-start">${REPEATS.map(([k, l]) => `<button data-act="tRepeat" data-v="${k}" class="${(e.repeat || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>${e.repeat ? `<div class="muted small">Added automatically every ${e.repeat} from this date. Manage in Settings → Recurring.</div>` : ''}</div>` : ''}
         <textarea class="input" id="tNote" rows="2" placeholder="Note (optional)">${esc(e.note || '')}</textarea>
         <div class="row" style="justify-content:space-between">${e.id ? `<button class="btn danger" data-act="tDelete">${icon('trash')} Delete</button>` : '<span></span>'}<div class="row"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="tSave">${icon('check')} Save</button></div></div>
@@ -810,6 +814,7 @@
     if (!amt) return toast('Enter an amount');
     if (e.kind === 'transfer' && (!e.toMember || e.toMember === e.paidBy)) return toast('Choose who received the payment');
     if (e.kind === 'expense' && e.split.mode === 'equal' && !e.split.members.length) return toast('Pick who shares this');
+    if (!s.personal && e.kind === 'expense' && e.split.mode === 'personal' && e.paidBy !== meId(s) && !(e.id && s.tx[e.id]?.split?.mode === 'personal')) return toast(`Only ${mem(s, e.paidBy).name} can make this personal`);
     if (e.kind === 'expense' && e.split.mode === 'exact' && Math.abs(sum(members(s), m => +e.split.parts[m.id] || 0) - amt) > 0.009) return toast('Exact amounts must add up to the total');
     const t = Date.now();
     const rid = !e.id && e.repeat && e.kind !== 'transfer' ? uid() : null; // first occurrence carries the rule's fixed id
@@ -1048,7 +1053,7 @@
     clearFilters: () => { UI.q = ''; UI.fMonth = 'all'; UI.fCat = ''; UI.fMem = ''; render(); },
     tKind: el => { readTxForm(); ED.kind = el.dataset.v; if (ED.kind === 'income') ED.category = 'income'; else if (ED.category === 'income') ED.category = 'other'; if (ED.kind === 'transfer' && ED.toMember === ED.paidBy) ED.toMember = members(space()).find(m => m.id !== ED.paidBy)?.id; drawTx(); },
     tCat: el => { readTxForm(); ED.category = el.dataset.id; drawTx(); },
-    tPayer: el => { readTxForm(); ED.paidBy = el.dataset.id; if (ED.toMember === ED.paidBy) ED.toMember = members(space()).find(m => m.id !== ED.paidBy)?.id; drawTx(); },
+    tPayer: el => { readTxForm(); ED.paidBy = el.dataset.id; if (ED.split?.mode === 'personal' && ED.paidBy !== meId(space())) ED.split.mode = 'equal'; if (ED.toMember === ED.paidBy) ED.toMember = members(space()).find(m => m.id !== ED.paidBy)?.id; drawTx(); },
     tTo: el => { readTxForm(); ED.toMember = el.dataset.id; drawTx(); },
     tSplit: el => { readTxForm(); ED.split.mode = el.dataset.v; if (ED.split.mode === 'shares') members(space()).forEach(m => { if (ED.split.parts[m.id] === undefined || ED.split.parts[m.id] === '') ED.split.parts[m.id] = 1; }); drawTx(); },
     tSplitMem: el => { readTxForm(); const id = el.dataset.id, a = ED.split.members; ED.split.members = a.includes(id) ? a.filter(x => x !== id) : [...a, id]; drawTx(); },
@@ -1131,7 +1136,7 @@
     if (t.id === 'fCat') { UI.fCat = t.value; render(); }
     if (t.id === 'fMem') { UI.fMem = t.value; render(); }
     if (t.id === 'fileIn' && t.files.length) handleFiles([...t.files]);
-    if (t.id === 'draftPayer') UI.draftPayer = t.value;
+    if (t.id === 'draftPayer') { UI.draftPayer = t.value; if (t.value !== meId(s)) UI.drafts.forEach(x => { if (x.split === 'personal') x.split = 'equal'; }); render(); }
     if (t.classList.contains('d-inc')) { UI.drafts[+t.dataset.i].include = t.checked; render(); }
     if (t.classList.contains('d-split')) UI.drafts[+t.dataset.i].split = t.value;
     if (t.classList.contains('d-cat')) { // apply to all rows of the same merchant

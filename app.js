@@ -306,7 +306,7 @@
       return {
         ...t, amount: num(t.amount) || 0, merchant: str(t.merchant), desc: str(t.desc), note: str(t.note, 1000), source: str(t.source, 20), hash: str(t.hash, 120),
         currency: RX.cur.test(t.currency) ? t.currency : out.currency,
-        origAmount: t.origAmount == null ? null : num(t.origAmount), origCurrency: RX.cur.test(t.origCurrency) ? t.origCurrency : null,
+        origAmount: t.origAmount == null ? null : num(t.origAmount), origCurrency: RX.cur.test(t.origCurrency) ? t.origCurrency : null, rate: +t.rate > 0 ? +t.rate : undefined, cash: t.cash === true || undefined,
         category: idOr(t.category), paidBy: idOr(t.paidBy), toMember: idOr(t.toMember), fromSpace: t.fromSpace == null ? undefined : idOr(t.fromSpace) || undefined,
         split: cleanSplit(t.split),
         createdAt: num(t.createdAt) || 0,
@@ -569,6 +569,7 @@
       if (t.kind === 'expense') { const md = t.split?.mode; meta += md && !['equal', 'personal'].includes(md) ? ' <span class="tag">Custom split</span>' : ''; }
     }
     if (t.kind === 'income') meta += ' <span class="tag good">Income</span>';
+    if (t.cash) meta += ' <span class="tag">💵 Cash</span>';
     if (t.origCurrency && t.origCurrency !== s.currency) meta += ` <span class="tag">${esc(t.origCurrency)} ${(+t.origAmount).toFixed(2)}</span>`;
     const myS = t.kind === 'expense' && multi ? shares(s, t)[me] || 0 : null;
     const sign = t.kind === 'income' ? '+' : '';
@@ -584,7 +585,7 @@
   function vTransactions(s) {
     const q = UI.q.toLowerCase();
     const months = [...new Set(txs(s).map(t => t.date.slice(0, 7)))].sort().reverse();
-    let list = txs(s).filter(t => (UI.fMonth === 'all' || t.date.startsWith(UI.fMonth)) && (!UI.fCat || t.category === UI.fCat) && (!UI.fMem || t.paidBy === UI.fMem || t.toMember === UI.fMem) && (!q || ((t.merchant || '') + ' ' + (t.desc || '') + ' ' + (t.note || '') + ' ' + t.amount).toLowerCase().includes(q)));
+    let list = txs(s).filter(t => (UI.fMonth === 'all' || t.date.startsWith(UI.fMonth)) && (!UI.fCat || t.category === UI.fCat) && (!UI.fMem || t.paidBy === UI.fMem || t.toMember === UI.fMem) && (!q || ((t.merchant || '') + ' ' + (t.desc || '') + ' ' + (t.note || '') + ' ' + t.amount + (t.cash ? ' cash' : '') + (t.origCurrency ? ' ' + t.origCurrency : '')).toLowerCase().includes(q)));
     const total = sum(list.filter(t => t.kind === 'expense'), 'amount');
     const groups = {}; list.slice(0, 600).forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
     return `<div class="page-head"><div><h1>Transactions</h1><div class="sub">${list.length} items · ${fmt(total)} spent</div></div>
@@ -617,7 +618,8 @@
     }
     const d = UI.drafts, sel = d.filter(x => x.include), mine = (UI.draftPayer || meId(s)) === meId(s);
     const foreign = [...new Set(d.filter(x => x.currency && x.currency !== s.currency).map(x => x.currency))];
-    const conv = x => x.currency && x.currency !== s.currency ? x.amount * (+s.rates?.[x.currency] || 0) : x.amount;
+    const conv = x => x.currency && x.currency !== s.currency ? x.amount * (x.rate || +s.rates?.[x.currency] || 0) : x.amount;
+    const daily = foreign.filter(c => d.every(x => x.currency !== c || x.rate)), manual = foreign.filter(c => !daily.includes(c));
     const totalSel = sum(sel.filter(x => x.kind === 'expense'), conv);
     const counts = { dup: d.filter(x => x.dup).length, internal: d.filter(x => x.internal).length, inc: d.filter(x => x.kind === 'income').length, pdf: d.some(x => x.fromPdf) };
     return `<div class="page-head"><div><h1>Review import</h1><div class="sub">${d.length} rows from ${esc([...new Set(d.map(x => x.bank))].join(', '))}. Unticked: ${counts.dup} duplicates, ${counts.internal} transfers/top-ups, ${counts.inc} incoming.</div></div>
@@ -627,7 +629,8 @@
         ${multi ? `<label class="field"><span>Paid by (whose account is this?)</span><select class="input" id="draftPayer">${ms.map(m => `<option value="${m.id}" ${UI.draftPayer === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
         <div class="field"><span>Set all selected to</span><div class="seg"><button data-act="bulkSplit" data-v="equal">Shared</button>${mine ? '<button data-act="bulkSplit" data-v="personal">Personal</button>' : ''}</div>${mine ? '' : `<span class="muted small">Only ${esc(mem(s, UI.draftPayer).name)} can make items personal.</span>`}</div>` : ''}
         <div class="field"><span>Select</span><div class="seg"><button data-act="bulkSel" data-v="exp">Expenses</button><button data-act="bulkSel" data-v="all">All</button><button data-act="bulkSel" data-v="none">None</button></div></div>
-        ${foreign.map(c => `<label class="field"><span>1 ${c} = ? ${s.currency}</span><input class="input rate-in" data-cur="${c}" type="number" step="0.0001" value="${s.rates?.[c] || ''}" placeholder="rate" style="width:120px"></label>`).join('')}
+        ${daily.map(c => `<div class="field"><span>${esc(c)} → ${s.currency}</span><span class="small">ECB rate of each day · the ${esc(c)} amount is kept for info</span></div>`).join('')}
+        ${manual.map(c => `<label class="field"><span>1 ${esc(c)} = ? ${s.currency}${d.some(x => x.currency === c && x.rate) ? ' (days with no ECB rate)' : ''}</span><input class="input rate-in" data-cur="${esc(c)}" type="number" step="0.0001" value="${s.rates?.[c] || ''}" placeholder="rate" style="width:120px"></label>`).join('')}
       </div></div>
       <div class="card" style="padding:8px"><div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th>Date</th><th>Merchant</th><th class="r">Amount</th><th>Category</th>${multi ? '<th>Split</th>' : ''}<th></th></tr></thead><tbody>
       ${d.slice(0, UI.draftShow || DRAFT_PAGE).map((x, i) => `<tr class="${x.include ? '' : 'off'}"><td><input type="checkbox" data-i="${i}" class="d-inc" ${x.include ? 'checked' : ''}></td><td class="num small" style="white-space:nowrap">${x.date}</td>
@@ -752,7 +755,7 @@
   const closeModal = () => { $('#modalRoot').innerHTML = ''; UI.joinId = undefined; modalDirty = false; };
   let ED = null; // tx being edited
   // Unsaved input is never dropped silently: X, Esc, backdrop, back button and leaving the page ask first.
-  const txSnap = e => JSON.stringify([e.kind, e.amount, e.merchant, e.date, e.note || '', e.category, e.paidBy, e.toMember, e.split, e.repeat || '']);
+  const txSnap = e => JSON.stringify([e.kind, e.amount, e.merchant, e.date, e.note || '', e.category, e.paidBy, e.toMember, e.split, e.repeat || '', e.cur || '', e.rateManual ? e.rate : '', !!e.cash]);
   function modalHasEdits() {
     if (!$('#modalRoot').children.length) return false;
     if (ED && $('#tAmt')) { readTxForm(); return txSnap(ED) !== ED._snap; }
@@ -761,9 +764,58 @@
   const DISCARD = 'Discard what you typed?';
   function requestClose() { if (!modalHasEdits() || confirm(DISCARD)) closeModal(); }
 
+  // ---------- exchange rates ----------
+  // Daily ECB reference rates from frankfurter.dev (free, no key). Only currency codes and dates are sent, never amounts.
+  // A rate for a weekend/holiday is the last business day before it.
+  const FX = {}, FXC = {}; // 'EUR>CHF' → { 'YYYY-MM-DD': rate } and the date ranges already fetched
+  const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  async function fxLoad(from, to, start, end) {
+    const k = from + '>' + to, s0 = addDays(start, -7);
+    const r = await fetch(`https://api.frankfurter.dev/v1/${s0}..${end}?base=${from}&symbols=${to}`);
+    if (!r.ok) throw new Error('Exchange rates unavailable');
+    const j = await r.json(), m = FX[k] ||= {};
+    for (const [d, v] of Object.entries(j.rates || {})) if (+v?.[to] > 0) m[d] = +v[to];
+    (FXC[k] ||= []).push([s0, end]);
+  }
+  // → [rate, the business day it is from] or null when that day's range was not fetched yet
+  function fxDay(from, to, day) {
+    if (from === to) return [1, day];
+    const k = from + '>' + to;
+    if (!(FXC[k] || []).some(([a, b]) => a <= addDays(day, -7) && day <= b)) return null;
+    const m = FX[k] || {}; let best = null;
+    for (const d of Object.keys(m)) if (d <= day && (!best || d > best)) best = d;
+    return best && best >= addDays(day, -7) ? [m[best], best] : null;
+  }
+  const fxOn = (from, to, day) => fxDay(from, to, day)?.[0] ?? null;
+  async function fxRate(from, to, day) {
+    let v = fxDay(from, to, day);
+    if (!v) { try { await fxLoad(from, to, day, day); } catch (e) { console.warn(e); } v = fxDay(from, to, day); }
+    return v;
+  }
+  const isForeign = (s, e) => !!e.cur && e.cur !== s.currency;
+  const mainAmount = (s, e) => { const a = Math.abs(parseFloat(String(e.amount).replace(',', '.'))) || 0; return isForeign(s, e) ? r2(a * (+e.rate || 0)) : a; };
+  // Fill in the day's rate in the open form (unless the user typed their own rate).
+  async function fxFill() {
+    const s = space(), e = ED; if (!e || !isForeign(s, e) || e.rateManual) return;
+    const want = e.cur + e.date; e.rateLoading = true; fxShow();
+    const v = await fxRate(e.cur, s.currency, e.date);
+    if (ED !== e || e.rateManual || want !== e.cur + e.date) return;
+    e.rateLoading = false; e.rate = v ? +v[0].toFixed(4) : ''; e.rateSrc = v ? 'ECB' : ''; e.rateDay = v ? v[1] : '';
+    const i = $('#tRate'); if (i) { i.value = e.rate; fxShow(); } else drawTx();
+  }
+  function fxShow() {
+    const s = space(), e = ED, c = $('#tConv'), src = $('#tRateSrc');
+    if (c) c.textContent = +e.rate > 0 ? '= ' + fmt(mainAmount(s, e)) : 'Enter the rate';
+    if (src) src.textContent = e.rateLoading && !e.rateManual ? 'Looking up the rate…' : e.rateSrc === 'saved' ? 'Rate saved with this expense' : e.rateManual ? 'Your rate' : e.rateSrc === 'ECB' ? `ECB rate of ${e.rateDay}${e.rateDay !== e.date ? ' (last business day)' : ''}` : 'No rate found for this date — enter it';
+    const hint = $('#tSplitHint'); if (hint && e.split.mode === 'equal' && e.split.members.length) hint.textContent = fmt(mainAmount(s, e) / e.split.members.length) + ' each';
+  }
+
   function openTx(t, preset = {}) {
     const s = space(), ms = members(s), me = meId(s);
     ED = t ? JSON.parse(JSON.stringify(t)) : { id: null, kind: 'expense', date: today(), amount: '', desc: '', merchant: '', category: 'groceries', paidBy: me, toMember: ms.find(m => m.id !== me)?.id, split: { mode: 'equal', members: ms.map(m => m.id), parts: {} }, note: '', ...preset };
+    // Foreign amounts are edited in their own currency; the stored amount is always in the space currency.
+    ED.cur = ED.origCurrency && ED.origCurrency !== s.currency && ED.origAmount ? ED.origCurrency : s.currency;
+    if (isForeign(s, ED)) { ED.rate = +ED.rate > 0 ? ED.rate : +(ED.amount / ED.origAmount).toFixed(4); ED.amount = ED.origAmount; ED.rateManual = true; ED.rateSrc = 'saved'; }
     ED.split = ED.split || { mode: 'equal', members: ms.map(m => m.id), parts: {} };
     if (!ED.split.members || !ED.split.members.length) ED.split.members = ms.map(m => m.id);
     ED.split.parts = ED.split.parts || {};
@@ -780,8 +832,8 @@
     const splitModes = [['equal', 'Equally'], ['shares', 'By shares'], ['exact', 'Exact'], ['personal', 'Personal']].filter(([k]) => k !== 'personal' || canPersonal || sp.mode === 'personal');
     let splitBody = '';
     if (e.kind === 'expense' && multi) {
-      const amt = +e.amount || 0;
-      if (sp.mode === 'equal') splitBody = `<div class="chips">${ms.map(m => `<button class="chip ${sp.members.includes(m.id) ? 'on' : ''}" data-act="tSplitMem" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div><div class="muted small">${sp.members.length ? fmt(amt / sp.members.length) + ' each' : 'Pick at least one person'}</div>`;
+      const amt = mainAmount(s, e);
+      if (sp.mode === 'equal') splitBody = `<div class="chips">${ms.map(m => `<button class="chip ${sp.members.includes(m.id) ? 'on' : ''}" data-act="tSplitMem" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div><div class="muted small" id="tSplitHint">${sp.members.length ? fmt(amt / sp.members.length) + ' each' : 'Pick at least one person'}</div>`;
       else if (sp.mode === 'shares' || sp.mode === 'exact') {
         const tot = sum(ms, m => +sp.parts[m.id] || 0);
         splitBody = `<div style="display:flex;flex-direction:column;gap:8px">${ms.map(m => `<div class="row" style="gap:8px">${avatar(m, 1)}<span style="flex:1">${esc(m.name)}</span><input class="input t-part" data-id="${m.id}" type="number" step="0.01" inputmode="decimal" value="${sp.parts[m.id] ?? ''}" placeholder="${sp.mode === 'shares' ? 'shares' : '0.00'}" style="width:120px"></div>`).join('')}</div>
@@ -792,9 +844,11 @@
     openModal(`<div class="modal-h"><h2>${e.id ? 'Edit' : 'New'} ${e.kind === 'transfer' ? 'payment' : e.kind}</h2><button class="btn icon" data-act="close" aria-label="Close">${icon('x')}</button></div>
       <div class="stack">
         <div class="seg" style="align-self:flex-start">${kinds.map(([k, l]) => `<button data-act="tKind" data-v="${k}" class="${e.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-        <div class="amount-wrap"><span class="cur">${esc(s.currency)}</span><input class="amount-in" id="tAmt" type="number" step="0.01" inputmode="decimal" placeholder="0.00" value="${e.amount}" autofocus></div>
+        <div class="amount-wrap"><select class="cur cur-sel" id="tCur" aria-label="Currency">${[...new Set([s.currency, ...CURRENCIES])].map(c => `<option ${c === (e.cur || s.currency) ? 'selected' : ''}>${c}</option>`).join('')}</select><input class="amount-in" id="tAmt" type="number" step="0.01" inputmode="decimal" placeholder="0.00" value="${e.amount}" autofocus></div>
+        ${isForeign(s, e) ? `<div class="row fx-row"><label class="field"><span>1 ${esc(e.cur)} = ? ${esc(s.currency)}</span><input class="input" id="tRate" type="number" step="0.0001" inputmode="decimal" value="${e.rate || ''}" placeholder="rate" style="width:120px"></label>
+          <div class="stack" style="gap:2px"><b class="num" id="tConv"></b><span class="muted small" id="tRateSrc">Looking up the rate…</span></div></div>` : ''}
         ${e.kind !== 'transfer' ? `<input class="input" id="tDesc" placeholder="What was it? (e.g. Migros)" value="${esc(e.merchant || e.desc)}">` : ''}
-        <div class="row"><label class="field" style="flex:1"><span>Date</span><input class="input" id="tDate" type="date" value="${e.date}"></label></div>
+        <div class="row" style="align-items:flex-end"><label class="field" style="flex:1"><span>Date</span><input class="input" id="tDate" type="date" value="${e.date}"></label><button class="chip ${e.cash ? 'on' : ''}" data-act="tCash" aria-pressed="${!!e.cash}" style="margin-bottom:6px" title="Paid in cash">💵 Cash</button></div>
         ${e.kind !== 'transfer' ? `<div class="field"><span>Category</span><div class="chips">${catList.map(c => `<button class="chip ${e.category === c.id ? 'on' : ''}" data-act="tCat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div></div>` : ''}
         ${multi ? `<div class="field"><span>${e.kind === 'transfer' ? 'From' : e.kind === 'income' ? 'Received by' : 'Paid by'}</span><div class="chips">${ms.map(m => `<button class="chip ${e.paidBy === m.id ? 'on' : ''}" data-act="tPayer" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
         ${e.kind === 'transfer' ? `<div class="field"><span>To</span><div class="chips">${ms.filter(m => m.id !== e.paidBy).map(m => `<button class="chip ${e.toMember === m.id ? 'on' : ''}" data-act="tTo" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div></div>` : ''}
@@ -803,9 +857,11 @@
         <textarea class="input" id="tNote" rows="2" placeholder="Note (optional)">${esc(e.note || '')}</textarea>
         <div class="row" style="justify-content:space-between">${e.id ? `<button class="btn danger" data-act="tDelete">${icon('trash')} Delete</button>` : '<span></span>'}<div class="row"><button class="btn" data-act="cancel">Cancel</button><button class="btn primary" data-act="tSave">${icon('check')} Save</button></div></div>
       </div>`);
+    if (isForeign(s, e)) { fxShow(); fxFill(); }
   }
   function readTxForm() {
     const a = $('#tAmt'); if (a) ED.amount = a.value;
+    const r = $('#tRate'); if (r) ED.rate = r.value === '' ? '' : +r.value;
     const d = $('#tDesc'); if (d) { ED.merchant = d.value.trim(); }
     const dt = $('#tDate'); if (dt) ED.date = dt.value || today();
     const n = $('#tNote'); if (n) ED.note = n.value;
@@ -813,15 +869,17 @@
   }
   function saveTx() {
     readTxForm();
-    const s = space(), e = ED, amt = r2(Math.abs(parseFloat(String(e.amount).replace(',', '.'))));
-    if (!amt) return toast('Enter an amount');
+    const s = space(), e = ED, entered = r2(Math.abs(parseFloat(String(e.amount).replace(',', '.')))), foreign = isForeign(s, e);
+    if (!entered) return toast('Enter an amount');
+    if (foreign && !(+e.rate > 0)) return toast(`Enter the ${e.cur} → ${s.currency} rate`);
+    const amt = foreign ? r2(entered * +e.rate) : entered;
     if (e.kind === 'transfer' && (!e.toMember || e.toMember === e.paidBy)) return toast('Choose who received the payment');
     if (e.kind === 'expense' && e.split.mode === 'equal' && !e.split.members.length) return toast('Pick who shares this');
     if (!s.personal && e.kind === 'expense' && e.split.mode === 'personal' && e.paidBy !== meId(s) && !(e.id && s.tx[e.id]?.split?.mode === 'personal')) return toast(`Only ${mem(s, e.paidBy).name} can make this personal`);
     if (e.kind === 'expense' && e.split.mode === 'exact' && Math.abs(sum(members(s), m => +e.split.parts[m.id] || 0) - amt) > 0.009) return toast('Exact amounts must add up to the total');
     const t = Date.now();
     const rid = !e.id && e.repeat && e.kind !== 'transfer' ? uid() : null; // first occurrence carries the rule's fixed id
-    const rec = { id: e.id || (rid ? 'rec-' + rid + '-' + e.date : uid()), kind: e.kind, date: e.date, amount: amt, merchant: e.merchant, desc: e.desc || e.merchant, currency: s.currency, origAmount: e.origAmount, origCurrency: e.origCurrency,
+    const rec = { id: e.id || (rid ? 'rec-' + rid + '-' + e.date : uid()), kind: e.kind, date: e.date, amount: amt, merchant: e.merchant, desc: e.desc || e.merchant, currency: s.currency, origAmount: foreign ? entered : null, origCurrency: foreign ? e.cur : null, rate: foreign ? +e.rate : undefined, cash: e.cash ? true : undefined,
       category: e.kind === 'transfer' ? null : e.category, paidBy: e.paidBy, toMember: e.kind === 'transfer' ? e.toMember : null, split: e.kind === 'expense' ? e.split : null, note: e.note, source: e.source || 'manual', hash: K.txHash(e.date, amt, e.merchant), createdAt: e.createdAt || t, updatedAt: t };
     let toPersonal = false;
     mutate(s => {
@@ -1003,6 +1061,14 @@
     const seen = new Set();
     drafts.forEach(d => { if (seen.has(d.hash)) { d.dup = true; d.include = false; } seen.add(d.hash); });
     drafts.sort((a, b) => b.date.localeCompare(a.date));
+    // Foreign-currency rows: convert each at the ECB rate of its own day (manual rate below only where none is found)
+    for (const c of [...new Set(drafts.filter(d => d.currency && d.currency !== s.currency).map(d => d.currency))]) {
+      const days = drafts.filter(d => d.currency === c).map(d => d.date).sort();
+      UI.importBusy = `Getting ${c} → ${s.currency} exchange rates…`; render(); await frame();
+      try { await fxLoad(c, s.currency, days[0], days[days.length - 1]); } catch (e) { console.warn(e); }
+      drafts.forEach(d => { if (d.currency === c) d.rate = fxOn(c, s.currency, d.date); });
+    }
+    UI.importBusy = '';
     UI.drafts = drafts.length ? drafts : null;
     UI.draftPayer = UI.draftPayer || meId(s);
     render();
@@ -1011,7 +1077,7 @@
   function doImport() {
     const s = space(), payer = UI.draftPayer || meId(s), t = Date.now();
     const sel = UI.drafts.filter(d => d.include);
-    const missingRate = sel.find(d => d.currency && d.currency !== s.currency && !(+s.rates?.[d.currency]));
+    const missingRate = sel.find(d => d.currency && d.currency !== s.currency && !d.rate && !(+s.rates?.[d.currency]));
     if (missingRate) return toast(`Enter the ${missingRate.currency} → ${s.currency} rate first`);
     const me = meId(s);
     let skipped = 0, priv = 0;
@@ -1019,9 +1085,9 @@
       sel.forEach((d, i) => {
         if (d.kind === 'expense' && d.split === 'personal' && payer !== me) { skipped++; return; }
         const foreign = d.currency && d.currency !== s.currency;
-        const amount = r2(foreign ? d.amount * +s.rates[d.currency] : d.amount);
+        const rate = foreign ? d.rate || +s.rates[d.currency] : null, amount = r2(foreign ? d.amount * rate : d.amount);
         const id = uid();
-        s.tx[id] = { id, kind: d.kind, date: d.date, amount, merchant: d.merchant, desc: d.desc, currency: s.currency, origAmount: foreign ? d.amount : null, origCurrency: foreign ? d.currency : null,
+        s.tx[id] = { id, kind: d.kind, date: d.date, amount, merchant: d.merchant, desc: d.desc, currency: s.currency, origAmount: foreign ? d.amount : null, origCurrency: foreign ? d.currency : null, rate: foreign ? +rate.toFixed(6) : undefined,
           category: d.category, paidBy: payer, toMember: null, split: d.kind === 'expense' ? { mode: d.split, members: members(s).map(m => m.id), parts: {} } : null,
           note: '', source: 'import:' + d.bank, hash: d.hash, createdAt: t + i, updatedAt: t };
         if (d.catChanged && d.merchant.length >= 3) learnRule(s, d.merchant, d.category);
@@ -1042,6 +1108,7 @@
     cancel: closeModal,
     closeBg: (el, ev) => { if (ev.target === el) requestClose(); },
     tRepeat: el => { readTxForm(); ED.repeat = el.dataset.v; drawTx(); },
+    tCash: el => { ED.cash = !ED.cash; el.classList.toggle('on', ED.cash); el.setAttribute('aria-pressed', ED.cash); }, // in place: no re-render, focus stays put
     recPause: el => recEdit(el, r => ({ ...r, paused: !r.paused })),
     recDel: el => { if (confirm('Stop this recurring item? Entries already added stay.')) recEdit(el, r => ({ id: r.id, deleted: true })); },
     summary: () => openSummary(),
@@ -1096,7 +1163,7 @@
     backup: () => { const s = space(); download(`evensquare-${s.name.replace(/\W+/g, '-')}-${today()}.json`, JSON.stringify(K.exportable(s), null, 1), 'application/json'); },
     restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { let d; try { d = K.clean(JSON.parse(await i.files[0].text())); } catch (_) { throw new Error('Not an EvenSquare backup'); } DB.spaces[d.id] = DB.spaces[d.id] ? K.mergeSpaces(DB.spaces[d.id], d).merged : d; if (DB.removed) delete DB.removed[d.id]; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
     deleteSpace: () => { const s = space(); if (prompt(`Type the space name to delete it from this device:\n${s.name}`) !== s.name) return; delete DB.spaces[s.id]; (DB.removed ||= {})[s.id] = Date.now(); LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null; persist(); persistLoc(); render(); toast('Deleted from this device (Drive file kept)'); },
-    exportCsv: () => { const s = space(); const rows = [['Date', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.note || '']); }); download(`evensquare-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
+    exportCsv: () => { const s = space(); const rows = [['Date', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Original amount', 'Original currency', 'Rate', 'Paid with', 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.origCurrency ? (+t.origAmount).toFixed(2) : '', t.origCurrency || '', t.origCurrency ? (t.rate || (t.amount / t.origAmount)).toFixed(4) : '', t.cash ? 'Cash' : '', t.note || '']); }); download(`evensquare-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
     cancelImport: () => { UI.drafts = null; render(); },
     draftMore: () => { UI.draftShow = (UI.draftShow || DRAFT_PAGE) + DRAFT_PAGE; render(); },
     doImport,
@@ -1132,7 +1199,8 @@
     const t = e.target, s = space();
     if (t.closest && t.closest('#modalRoot')) modalDirty = true;
     if (t.id === 'fq') { UI.q = t.value; clearTimeout(qT); qT = setTimeout(() => { const pos = t.selectionStart; render(); const n = $('#fq'); n.focus(); n.setSelectionRange(pos, pos); }, 250); }
-    if (t.id === 'tAmt' && ED && ED.kind === 'expense') { /* live per-person preview */ ED.amount = t.value; const hint = $('.modal .field .muted.small'); if (hint && ED.split.mode === 'equal' && ED.split.members.length) hint.textContent = fmt((+t.value || 0) / ED.split.members.length) + ' each'; }
+    if (t.id === 'tAmt' && ED) { ED.amount = t.value; fxShow(); } // live conversion + per-person preview
+    if (t.id === 'tRate' && ED) { ED.rate = t.value === '' ? '' : +t.value; ED.rateManual = true; ED.rateSrc = ''; fxShow(); }
     if (t.classList.contains('d-merch')) UI.drafts[+t.dataset.i].merchant = t.value;
   });
   document.addEventListener('change', e => {
@@ -1141,6 +1209,8 @@
     if (t.id === 'fCat') { UI.fCat = t.value; render(); }
     if (t.id === 'fMem') { UI.fMem = t.value; render(); }
     if (t.id === 'fileIn' && t.files.length) handleFiles([...t.files]);
+    if (t.id === 'tCur' && ED) { readTxForm(); ED.cur = t.value; ED.rate = ''; ED.rateManual = false; ED.rateSrc = ''; drawTx(); }
+    if (t.id === 'tDate' && ED && isForeign(s, ED) && (ED.rateSrc || !ED.rateManual)) { ED.date = t.value || today(); ED.rateManual = false; fxFill(); }
     if (t.id === 'draftPayer') { UI.draftPayer = t.value; if (t.value !== meId(s)) UI.drafts.forEach(x => { if (x.split === 'personal') x.split = 'equal'; }); render(); }
     if (t.classList.contains('d-inc')) { UI.drafts[+t.dataset.i].include = t.checked; render(); }
     if (t.classList.contains('d-split')) UI.drafts[+t.dataset.i].split = t.value;

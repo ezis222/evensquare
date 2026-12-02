@@ -1,4 +1,4 @@
-/* EvenSquare — design system: deep emerald + champagne, Newsreader (titles) + Geist (UI and numbers) */
+/* EvenSquare — design system: deep emerald + champagne, Geist throughout */
 :root {
   color-scheme: light;
   --bg: #f6f4ef; --surface: #fffefb; --surface-2: #f1eee7; --surface-3: #e9e5dc; --line: #e6e1d6; --line-2: #d9d3c6;
@@ -13,7 +13,7 @@
   --shadow-lg: 0 2px 6px rgba(15, 22, 19, .06), 0 30px 70px -24px rgba(15, 22, 19, .35);
   --glass: rgba(255, 254, 251, .78);
   --r: 20px; --r-sm: 12px;
-  --serif: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+  --serif: var(--sans);
   --sans: 'Geist', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
@@ -50,7 +50,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; }
 :focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 h1, h2, h3 { margin: 0; }
-h1, h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -.005em; }
+h1, h2 { font-family: var(--sans); font-weight: 600; letter-spacing: -.025em; }
 h1 { font-size: 40px; line-height: 1.05; } h2 { font-size: 24px; line-height: 1.2; }
 h3 { font-size: 15px; font-family: var(--sans); font-weight: 600; letter-spacing: -.005em; }
 .muted { color: var(--muted); } .small { font-size: 13px; } .num { font-variant-numeric: tabular-nums; }
@@ -60,7 +60,7 @@ svg.i { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none;
 /* layout */
 #app { display: grid; grid-template-columns: 256px 1fr; min-height: 100vh; }
 .sidebar { position: sticky; top: 0; height: 100vh; padding: 26px 18px 18px; display: flex; flex-direction: column; gap: 20px; border-right: 1px solid var(--line); background: var(--bg); }
-.brand { display: flex; align-items: center; gap: 11px; font-family: var(--serif); font-size: 25px; font-weight: 500; letter-spacing: -.005em; padding: 0 8px; }
+.brand { display: flex; align-items: center; gap: 11px; font-family: var(--sans); font-size: 21px; font-weight: 600; letter-spacing: -.02em; padding: 0 8px; }
 .brand img { width: 34px; height: 34px; border-radius: 10px; box-shadow: 0 6px 16px -8px rgba(15, 61, 50, .6); }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; }
 .sidebar nav a { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; text-decoration: none; color: var(--ink-2); font-weight: 500; font-size: 14.5px; transition: background .2s var(--ease), color .2s var(--ease); }

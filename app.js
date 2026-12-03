@@ -21,8 +21,20 @@
   const fmt0 = (n, cur) => { cur = cur || space().currency; try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n || 0); } catch (_) { return Math.round(n) + ''; } };
   const initials = n => String(n || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  let toastT;
-  const toast = msg => { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2800); };
+  let toastT, toastUndo = null;
+  // toast(msg) or toast(msg, undoFn): the second form shows an Undo button for 5 s
+  const toast = (msg, undo) => {
+    const t = $('#toast'); toastUndo = typeof undo === 'function' ? undo : null;
+    t.innerHTML = `<span>${esc(msg)}</span>${toastUndo ? '<button type="button" class="toast-btn">Undo</button>' : ''}`;
+    t.classList.toggle('act', !!toastUndo); t.classList.add('on'); clearTimeout(toastT);
+    toastT = setTimeout(() => { t.classList.remove('on'); toastUndo = null; }, toastUndo ? 5000 : 2800);
+  };
+  // money as HTML with the currency code set smaller (CHF 45.80 → <span class="cur">CHF</span>45.80)
+  const fmtH = (n, cur) => {
+    cur = cur || (space() && space().currency) || 'CHF';
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur }).formatToParts(n || 0).map(p => p.type === 'currency' ? `<span class="cur">${esc(p.value)}</span>` : p.type === 'literal' && /^\s+$/.test(p.value) ? '\u202f' : esc(p.value)).join(''); }
+    catch (_) { return esc(fmt(n, cur)); }
+  };
 
   const IC = {
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>',
@@ -38,6 +50,7 @@
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
     share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+    users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 4.6a3.2 3.2 0 0 1 0 6.2M21 20a6 6 0 0 0-3.6-5.5"/>',
     check: '<path d="M20 6 9 17l-5-5"/>', lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   };
   const icon = n => `<svg class="i" viewBox="0 0 24 24">${IC[n]}</svg>`;
@@ -168,6 +181,35 @@
     return true;
   }
   function mutate(fn) { const s = space(); fn(s); persist(); scheduleSync(); render(); }
+  const saved = () => { persist(); scheduleSync(); render(); };
+  // shared → My spending, with Undo that puts the original record back exactly as it was (split included)
+  function makePersonal(id) {
+    const sh = sharedSpace(), t = sh && sh.tx[id];
+    if (!t || t.deleted) return;
+    const orig = { ...t }, shId = sh.id;
+    moveToPersonal(sh, id); const movedAt = personal().tx[id].updatedAt; saved();
+    toast('Moved to My spending 🔒', () => {
+      const s2 = DB.spaces[shId], p = personal(), now = Date.now(); if (!s2) return;
+      if (p && p.tx[id] && p.tx[id].updatedAt !== movedAt) { toast('It was changed since, so it stays in My spending'); return; }
+      s2.tx[id] = { ...orig, updatedAt: now }; if (p) p.tx[id] = { id, deleted: true, updatedAt: now };
+      saved(); toast('Back in shared');
+    });
+  }
+  function shareBack(id) {
+    const p = personal(), t = p && p.tx[id];
+    if (!t || t.deleted) return;
+    const orig = { ...t };
+    if (!moveToShared(p, id)) { toast('No shared space to move it to'); return; }
+    const shId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal && DB.spaces[k].tx[id] && !DB.spaces[k].tx[id].deleted);
+    const movedAt = shId && DB.spaces[shId].tx[id].updatedAt;
+    saved();
+    toast('Moved back to shared', () => {
+      const p2 = personal(true), s2 = DB.spaces[shId], now = Date.now();
+      if (s2 && s2.tx[id] && s2.tx[id].updatedAt !== movedAt) { toast('It was changed since, so it stays shared'); return; }
+      p2.tx[id] = { ...orig, updatedAt: now }; if (s2) s2.tx[id] = { id, deleted: true, updatedAt: now };
+      saved(); toast('Back in My spending');
+    });
+  }
 
   function newSpace(name, currency, names) {
     const t = Date.now();
@@ -217,7 +259,7 @@
   const txs = s => Object.values(s.tx).filter(t => !t.deleted).sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.createdAt || 0) - (a.createdAt || 0));
   const meId = s => { const id = LOC.me[s.id]; return id && s.members[id] ? id : members(s)[0]?.id; };
   const mColor = m => `var(${m.color || '--s1'})`;
-  const avatar = (m, sm) => `<span class="avatar${sm ? ' sm' : ''}" style="background:${mColor(m)}" title="${esc(m.name)}">${esc(initials(m.name))}</span>`;
+  const avatar = (m, sm) => `<span class="avatar${sm === 'xs' ? ' xs' : sm ? ' sm' : ''}" style="background:${mColor(m)}" title="${esc(m.name)}">${esc(initials(m.name))}</span>`;
   K.txHash = (date, amount, merchant) => `${date}|${(+amount).toFixed(2)}|${String(merchant || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14)}`;
 
   function shares(s, t) {
@@ -525,7 +567,7 @@
         <div class="card hero"><div class="label">${incl ? 'Everything I spent' : 'Personal spending'} · ${monthLabel(viewMonth)}</div><div class="big">${fmt(total)}</div>
           <div style="opacity:.8">${fmt(pers)} personal${incl ? ` · ${fmt(shr)} my share of shared` : ''}</div></div>
         <div class="card"><div class="card-h"><h3>Show</h3></div><div class="seg"><button data-act="mineMode" data-v="all" class="${incl ? 'on' : ''}">Personal + my share</button><button data-act="mineMode" data-v="p" class="${incl ? '' : 'on'}">Personal only</button></div>
-          <p class="muted small" style="margin:12px 0 0">Personal items live in a private file in your own Google Drive — never in the shared one. Tap <b>Make personal</b> on any shared expense you paid to move it here.</p></div>
+          <p class="muted small" style="margin:12px 0 0">Personal items live in a private file in your own Google Drive — never in the shared one. Swipe left on any shared expense you paid, or tap its 👥 icon, to move it here.</p></div>
       </div>
       <div class="grid g-4" style="margin-bottom:16px">
         <div class="card kpi"><div class="label">Personal</div><div class="value">${fmt0(pers)}</div><div class="delta muted">${month.filter(x => x.src === 'p').length} items</div></div>
@@ -563,24 +605,32 @@
   function txRow(s, t) {
     const c = t.kind === 'transfer' ? { icon: '⇄', name: 'Payment' } : cat(s, t.category);
     const payer = mem(s, t.paidBy), multi = members(s).length > 1, me = meId(s);
-    let meta = `${LOC.showTimes && t.time ? `<span class="num">${esc(t.time)}</span> · ` : ''}<span>${esc(c.name)}</span>`;
-    if (multi) {
-      if (t.kind === 'transfer') meta = `<span>${esc(payer.name)} → ${esc(mem(s, t.toMember).name)}</span>`;
-      else meta += ` · ${avatar(payer, 1)} <span>${esc(payer.name)}</span>`;
-      if (t.kind === 'expense') { const md = t.split?.mode; meta += md && !['equal', 'personal'].includes(md) ? ' <span class="tag">Custom split</span>' : ''; }
-    }
-    if (t.kind === 'income') meta += ' <span class="tag good">Income</span>';
-    if (t.cash) meta += ' <span class="tag">💵 Cash</span>';
-    if (t.origCurrency && t.origCurrency !== s.currency) meta += ` <span class="tag">${esc(t.origCurrency)} ${(+t.origAmount).toFixed(2)}</span>`;
-    const myS = t.kind === 'expense' && multi ? shares(s, t)[me] || 0 : null;
-    const sign = t.kind === 'income' ? '+' : '';
     const pers = t.split?.mode === 'personal';
-    let tg = '<span></span>';
-    if (s.personal && t.kind === 'expense' && sharedSpace()) tg = `<button class="split-tg personal" data-act="shareBack" data-id="${t.id}" title="Move back to the shared space (split equally)">🔒 Private · Share</button>`;
-    else if (multi && t.kind === 'expense' && t.paidBy === me && !pers) tg = `<button class="split-tg" data-act="toggleSplit" data-id="${t.id}" title="Make personal: moves it to My spending, private to you">👥 Shared · Make personal</button>`;
-    else if (multi && t.kind === 'expense' && pers) tg = '<span class="tag">Personal</span>';
-    return `<div class="tx" data-act="edit" data-id="${t.id}"><div class="ic">${c.icon}</div><div style="min-width:0"><div class="t">${esc(t.merchant || t.desc || c.name)}</div><div class="m">${meta}</div></div>
-      ${tg}<div class="a ${t.kind === 'income' ? 'good' : ''}">${sign}${fmt(t.amount)}${myS != null ? `<small>you ${fmt(myS)}</small>` : ''}</div></div>`;
+    // line 2: who paid · category · time · small extras, always one line
+    const bits = [];
+    let who = '';
+    if (multi && t.kind === 'transfer') bits.push(`${esc(payer.name)} → ${esc(mem(s, t.toMember).name)}`);
+    else {
+      if (multi) { who = avatar(payer, 'xs'); bits.push(t.paidBy === me ? 'You paid' : `${esc(payer.name)} paid`); }
+      bits.push(esc(c.name));
+    }
+    if (LOC.showTimes && t.time) bits.push(`<span class="num">${esc(t.time)}</span>`);
+    if (t.cash) bits.push('💵 Cash');
+    if (t.origCurrency && t.origCurrency !== s.currency) bits.push(`<span class="num">${esc(t.origCurrency)} ${(+t.origAmount).toFixed(2)}</span>`);
+    if (multi && t.kind === 'expense') { const md = t.split?.mode; if (md && !['equal', 'personal'].includes(md)) bits.push('Custom split'); }
+    if (multi && t.kind === 'expense' && pers) bits.push('🔒 Personal');
+    // tiny toggle + swipe-left: shared → My spending (only the payer), or back from My spending
+    let tg = '', sw = '';
+    if (s.personal && t.kind === 'expense' && sharedSpace()) { sw = 'shareBack'; tg = `<button class="tx-tg priv" data-act="shareBack" data-id="${t.id}" title="Private. Tap to move back to shared" aria-label="Move back to shared">${icon('lock')}</button>`; }
+    else if (multi && t.kind === 'expense' && t.paidBy === me && !pers) { sw = 'toggleSplit'; tg = `<button class="tx-tg" data-act="toggleSplit" data-id="${t.id}" title="Shared. Tap to make it personal (only you see it)" aria-label="Make personal">${icon('users')}</button>`; }
+    else if (multi || (s.personal && sharedSpace())) tg = '<span class="tx-tg" aria-hidden="true"></span>'; // keeps amounts in one column
+    const sign = t.kind === 'income' ? '+' : '';
+    const row = `<div class="tx" data-act="edit" data-id="${t.id}"><div class="ic">${c.icon}</div><div class="tx-b">
+        <div class="tx-l1"><span class="t">${esc(t.merchant || t.desc || c.name)}</span><span class="a num ${t.kind === 'income' ? 'good' : ''}">${sign}${fmtH(t.amount, s.currency)}</span></div>
+        <div class="tx-l2">${who}<span class="mt">${bits.join('<i>·</i>')}</span></div></div>${tg}</div>`;
+    if (!sw) return row;
+    const back = sw === 'toggleSplit' ? `${icon('lock')}<span>Personal</span>` : `${icon('users')}<span>Shared</span>`;
+    return `<div class="tx-sw ${sw === 'shareBack' ? 'to-shared' : ''}" data-swipe="${sw}" data-id="${t.id}"><div class="tx-bg" aria-hidden="true">${back}</div>${row}</div>`;
   }
 
   function vTransactions(s) {
@@ -835,11 +885,21 @@
   // ---------- modals ----------
   let modalDirty = false; // something typed in a modal that is not a transaction form
   function openModal(html, wide) {
+    document.querySelectorAll('body > .modal-bg.leaving').forEach(x => x.remove()); // no double backdrop when one sheet replaces another
     if (!$('#modalRoot').children.length) modalDirty = false;
     $('#modalRoot').innerHTML = `<div class="modal-bg" data-act="closeBg"><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div></div>`;
     const f = $('#modalRoot [autofocus]'); if (f) setTimeout(() => f.focus(), 30);
   }
-  const closeModal = () => { $('#modalRoot').innerHTML = ''; UI.joinId = undefined; modalDirty = false; };
+  const closeModal = () => {
+    const bg = $('#modalRoot .modal-bg');
+    if (bg && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (bg.contains(document.activeElement)) document.activeElement.blur();
+      bg.querySelectorAll('[id],[data-act],[name]').forEach(x => { x.removeAttribute('id'); x.removeAttribute('data-act'); x.removeAttribute('name'); });
+      bg.removeAttribute('data-act'); bg.classList.add('leaving'); bg.setAttribute('aria-hidden', 'true'); bg.inert = true;
+      document.body.appendChild(bg); setTimeout(() => bg.remove(), 320);
+    }
+    $('#modalRoot').innerHTML = ''; UI.joinId = undefined; modalDirty = false;
+  };
   let ED = null; // tx being edited
   // Unsaved input is never dropped silently: X, Esc, backdrop, back button and leaving the page ask first.
   const txSnap = e => JSON.stringify([e.kind, e.amount, e.merchant, e.date, e.note || '', e.category, e.paidBy, e.toMember, e.split, e.repeat || '', e.cur || '', e.rateManual ? e.rate : '', !!e.cash, e.time || '']);
@@ -1204,8 +1264,8 @@
   const ACT = {
     add: () => space() && openTx(null),
     edit: el => openTx(space().tx[el.dataset.id]),
-    toggleSplit: el => { mutate(s => moveToPersonal(s, el.dataset.id)); toast('Moved to My spending 🔒 — only you can see it'); },
-    shareBack: el => { let ok; mutate(p => { ok = moveToShared(p, el.dataset.id); }); toast(ok ? 'Moved back to shared ✓' : 'No shared space to move it to'); },
+    toggleSplit: el => makePersonal(el.dataset.id),
+    shareBack: el => shareBack(el.dataset.id),
     mineMode: el => { UI.mineShared = el.dataset.v === 'all'; render(); },
     close: requestClose,
     cancel: closeModal,
@@ -1300,7 +1360,66 @@
   }
   function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 
+  // soft entrance for a new page: the page and its first list rows ease in, once (later re-renders stay still)
+  let pageT;
+  function pageIn() {
+    const m = $('#main'); m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter');
+    clearTimeout(pageT); pageT = setTimeout(() => m.classList.remove('enter'), 900);
+  }
+  $('#toast').addEventListener('click', ev => {
+    if (!ev.target.closest('.toast-btn') || !toastUndo) return;
+    const f = toastUndo; toastUndo = null; clearTimeout(toastT); $('#toast').classList.remove('on'); f();
+  });
+  // swipe left on a row: shared ↔ My spending. Touch/pen only; vertical scrolling stays native (touch-action: pan-y)
+  let swipeEnd = 0, swipeEl = null;
+  (() => {
+    let g = null;
+    const reset = (w, row) => { row.style.transition = ''; row.style.transform = ''; w.classList.remove('drag', 'arm'); w.style.removeProperty('--p'); };
+    $('#main').addEventListener('pointerdown', ev => {
+      if (ev.pointerType === 'mouse' || !ev.isPrimary) return;
+      if (g) { if (g.lock === 'x' && g.w.isConnected) reset(g.w, g.row); g = null; } // lost pointerup/cancel
+      const w = ev.target.closest('.tx-sw'); if (!w || ev.target.closest('button') || w.classList.contains('gone')) return;
+      g = { w, row: w.querySelector('.tx'), id: ev.pointerId, x: ev.clientX, y: ev.clientY, dx: 0, lock: null, W: w.offsetWidth };
+      g.th = Math.min(120, g.W * 0.32);
+    });
+    $('#main').addEventListener('pointermove', ev => {
+      if (!g || ev.pointerId !== g.id) return;
+      const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
+      if (!g.lock) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        g.lock = dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
+        if (g.lock === 'y') { g = null; return; }
+        g.w.classList.add('drag'); g.row.style.transition = ''; try { g.w.setPointerCapture(g.id); } catch (_) {}
+      }
+      g.dx = Math.min(0, dx);
+      const lim = g.W * 0.55, d = -g.dx > lim ? -(lim + (-g.dx - lim) * 0.25) : g.dx; // rubber band past the limit
+      g.row.style.transform = `translateX(${d}px)`;
+      g.w.style.setProperty('--p', Math.min(1, -g.dx / g.th).toFixed(3));
+      const arm = -g.dx >= g.th;
+      if (arm !== g.w.classList.contains('arm')) { g.w.classList.toggle('arm', arm); if (arm && navigator.vibrate) navigator.vibrate(8); }
+    });
+    const up = ev => {
+      if (!g || ev.pointerId !== g.id) return;
+      const { w, row, lock, dx, th } = g; g = null;
+      if (lock !== 'x') return;
+      swipeEnd = Date.now(); swipeEl = w;
+      if (ev.type === 'pointerup' && -dx >= th) {
+        const act = w.dataset.swipe, id = w.dataset.id;
+        w.classList.add('gone'); w.style.height = w.offsetHeight + 'px';
+        row.style.transition = 'transform .28s cubic-bezier(.4,0,.2,1)'; row.style.transform = 'translateX(-104%)';
+        setTimeout(() => { w.style.height = '0px'; }, 180);
+        setTimeout(() => { (act === 'shareBack' ? shareBack : makePersonal)(id); if (w.isConnected) render(); }, 440);
+      } else {
+        row.style.transition = 'transform .45s cubic-bezier(.34,1.3,.64,1)'; row.style.transform = 'translateX(0)';
+        w.classList.remove('arm'); w.style.removeProperty('--p');
+        setTimeout(() => { if (!w.classList.contains('drag') || g?.w === w) return; reset(w, row); }, 460);
+      }
+    };
+    $('#main').addEventListener('pointerup', up); $('#main').addEventListener('pointercancel', up);
+  })();
+
   document.addEventListener('click', ev => {
+    if (Date.now() - swipeEnd < 400 && swipeEl && swipeEl.contains(ev.target)) { ev.preventDefault(); ev.stopPropagation(); return; }
     const el = ev.target.closest('[data-act]'); if (!el) return;
     const fn = ACT[el.dataset.act]; if (!fn) return;
     if (el.tagName === 'BUTTON' || el.getAttribute('href') === 'javascript:void 0') ev.preventDefault();
@@ -1359,7 +1478,7 @@
   window.addEventListener('hashchange', e => {
     // back button / a link while a form has typed input: ask, and stay on the form if they want to keep it
     if (modalHasEdits() && !confirm(DISCARD)) { history.replaceState(null, '', e.oldURL); return; }
-    closeModal(); render(); window.scrollTo(0, 0);
+    closeModal(); render(); window.scrollTo(0, 0); pageIn();
   });
   window.addEventListener('beforeunload', e => { if (modalHasEdits() || UI.drafts) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('focus', () => scheduleSync(0));
@@ -1381,7 +1500,7 @@
     });
     runRecurring();
     persist();
-    render();
+    render(); pageIn();
     { const ae = sessionStorage.getItem('evensquare.authError'); if (ae) { sessionStorage.removeItem('evensquare.authError'); toast(ae); } }
   })();
   // the sign-in code is swapped for tokens in the background after a redirect (sync.js) → sync once it lands

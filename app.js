@@ -187,6 +187,7 @@
     const sh = sharedSpace(), t = sh && sh.tx[id];
     if (!t || t.deleted) return;
     const orig = { ...t }, shId = sh.id;
+    LOC.moves = (LOC.moves || 0) + 1; persistLoc();
     moveToPersonal(sh, id); const movedAt = personal().tx[id].updatedAt; saved();
     toast('Moved to My spending 🔒', () => {
       const s2 = DB.spaces[shId], p = personal(), now = Date.now(); if (!s2) return;
@@ -256,7 +257,20 @@
   const cats = s => Object.values(s.categories).filter(c => !c.deleted).sort((a, b) => a.order - b.order);
   const cat = (s, id) => s.categories[id] || { name: 'Other', icon: '📦' };
   const mem = (s, id) => s.members[id] || { name: '?', color: '--muted' };
-  const txs = s => Object.values(s.tx).filter(t => !t.deleted).sort((a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.createdAt || 0) - (a.createdAt || 0));
+  const txOrder = (a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.createdAt || 0) - (a.createdAt || 0);
+  const txs = s => Object.values(s.tx).filter(t => !t.deleted).sort(txOrder);
+  // Expenses I moved from shared space `sh` into My spending. They exist only in my private file (the shared file keeps a
+  // bare tombstone), so the crossed-out rows built from them are seen on my devices only, never by the others.
+  const movedFrom = sh => {
+    const p = DB.spaces.personal; if (!p || !sh || sh.personal) return [];
+    return Object.values(p.tx).filter(t => !t.deleted && t.kind === 'expense' && t.fromSpace === sh.id && !(sh.tx[t.id] && !sh.tx[t.id].deleted));
+  };
+  const showMoved = () => LOC.showMoved !== false;
+  // a shared list plus my moved items (marked _moved), newest first; pass a filter to apply the same search to both
+  const withMoved = (s, list, keep = () => true) => !showMoved() ? list : [...list, ...movedFrom(s).filter(t => keep(t, meId(s))).map(t => ({ ...t, _moved: true }))].sort(txOrder);
+  const hintOn = s => members(s).length > 1 && !LOC.hintDone && (LOC.moves || 0) < 2;
+  const swipeHint = () => `<div class="swipe-hint"><span class="sh-ic" aria-hidden="true">←</span><div class="sh-tx"><b><span class="on-touch">Swipe left to make it yours</span><span class="on-mouse">Tap 👥 to make it yours</span></b>
+      <span>Anything you paid moves to Mine, private to you. It stays here crossed out, and the same move brings it back.</span></div><button class="sh-x" data-act="hintClose" aria-label="Hide tip">${icon('x')}</button></div>`;
   const meId = s => { const id = LOC.me[s.id]; return id && s.members[id] ? id : members(s)[0]?.id; };
   const mColor = m => `var(${m.color || '--s1'})`;
   const avatar = (m, sm) => `<span class="avatar${sm === 'xs' ? ' xs' : sm ? ' sm' : ''}" style="background:${mColor(m)}" title="${esc(m.name)}">${esc(initials(m.name))}</span>`;
@@ -541,7 +555,7 @@
       </div>` : ''}
       <div class="grid g-3-2">
         <div class="card"><div class="card-h"><h3>Month by month</h3></div>${monthTable(s)}</div>
-        <div class="card"><div class="card-h"><h3>Recent</h3><a class="btn sm" href="#/transactions">All</a></div><div class="tx-list">${all.slice(0, 10).map(t => txRow(s, t)).join('') || emptyState('✨', 'Nothing yet — add your first expense.', true)}</div></div>
+        <div class="card"><div class="card-h"><h3>Recent</h3><a class="btn sm" href="#/transactions">All</a></div>${hintOn(s) && all.length ? swipeHint() : ''}<div class="tx-list">${withMoved(s, all).slice(0, 10).map(t => txRow(s, t)).join('') || emptyState('✨', 'Nothing yet — add your first expense.', true)}</div></div>
       </div>`;
   }
   function mineItems(p) {
@@ -561,13 +575,13 @@
     const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]), maxCat = catRows[0] ? catRows[0][1] : 1;
     const months = Array.from({ length: 12 }, (_, i) => shiftMonth(viewMonth, i - 11));
     UI.mineSeries = { months, p: months.map(mk => sum(all.filter(x => x.src === 'p' && x.date.startsWith(mk)), 'amount')), s: incl ? months.map(mk => sum(all.filter(x => x.src === 's' && x.date.startsWith(mk)), 'amount')) : null };
-    const list = txs(p).filter(t => t.date.startsWith(viewMonth));
+    const list = txs(p), mGroups = {}; list.slice(0, 600).forEach(t => (mGroups[t.date] = mGroups[t.date] || []).push(t));
     return `<div class="page-head"><div><h1>My spending</h1><div class="sub">🔒 Private — only you see this, on your devices. ${esc(members(p)[0].name)}</div></div>${monthSwitch()}</div>
       <div class="grid g-3-2" style="margin-bottom:16px">
         <div class="card hero"><div class="label">${incl ? 'Everything I spent' : 'Personal spending'} · ${monthLabel(viewMonth)}</div><div class="big">${fmt(total)}</div>
           <div style="opacity:.8">${fmt(pers)} personal${incl ? ` · ${fmt(shr)} my share of shared` : ''}</div></div>
         <div class="card"><div class="card-h"><h3>Show</h3></div><div class="seg"><button data-act="mineMode" data-v="all" class="${incl ? 'on' : ''}">Personal + my share</button><button data-act="mineMode" data-v="p" class="${incl ? '' : 'on'}">Personal only</button></div>
-          <p class="muted small" style="margin:12px 0 0">Personal items live in a private file in your own Google Drive — never in the shared one. Swipe left on any shared expense you paid, or tap its 👥 icon, to move it here.</p></div>
+          <p class="muted small" style="margin:12px 0 0">Personal items live in a private file in your own Google Drive — never in the shared one. Swipe left on any shared expense you paid, or tap its 👥 icon, to move it here. Swipe it again, or tap 🔒, to bring it back.</p></div>
       </div>
       <div class="grid g-4" style="margin-bottom:16px">
         <div class="card kpi"><div class="label">Personal</div><div class="value">${fmt0(pers)}</div><div class="delta muted">${month.filter(x => x.src === 'p').length} items</div></div>
@@ -581,8 +595,9 @@
         <div class="card"><div class="card-h"><h3>Last 12 months</h3><div class="legend"><span><i style="background:var(--s1)"></i>Personal</span>${incl ? '<span><i style="background:var(--s3)"></i>My share of shared</span>' : ''}</div></div>
           <div class="chart-box"><canvas id="chMine" aria-label="My spending, last 12 months"></canvas></div></div>
       </div>
-      <div class="card"><div class="card-h"><h3>Personal items · ${monthLabel(viewMonth, true)}</h3><button class="btn sm primary" data-act="add">${icon('plus')} Add personal</button></div>
-        <div class="tx-list">${list.map(t => txRow(p, t)).join('') || '<p class="muted">No personal items this month.</p>'}</div></div>`;
+      <div class="card"><div class="card-h"><h3>Personal items</h3><button class="btn sm primary" data-act="add">${icon('plus')} Add personal</button></div>
+        <div class="tx-list">${Object.entries(mGroups).map(([d, ts]) => `<div class="tx-day">${dayLabel(d)}</div>${ts.map(t => txRow(p, t)).join('')}`).join('') || '<p class="muted">Nothing here yet. Swipe left on a shared expense you paid to move it here.</p>'}</div>
+        ${list.length > 600 ? '<p class="muted small">Showing the newest 600.</p>' : ''}</div>`;
   }
   const daysIn = mk => { const [y, m] = mk.split('-').map(Number); const full = new Date(y, m, 0).getDate(); return mk === thisMonth() ? new Date().getDate() : full; };
   const emptyState = (e, t, btn) => `<div class="empty"><div class="e-ic">${e}</div><div>${t}</div>${btn ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn primary sm" data-act="add">${icon('plus')} Add expense</button><a class="btn sm" href="#/import">${icon('upload')} Import statement</a></div>` : ''}</div>`;
@@ -603,6 +618,14 @@
   }
 
   function txRow(s, t) {
+    if (t._moved) {
+      const c = s.categories[t.category] ? cat(s, t.category) : catAny(DB.spaces.personal || s, t.category);
+      return `<div class="tx-sw to-shared" data-swipe="shareBack" data-id="${t.id}"><div class="tx-bg" aria-hidden="true">${icon('users')}<span>Back to shared</span></div>
+        <div class="tx moved" data-act="movedTap" data-id="${t.id}"><div class="ic">${c.icon}</div><div class="tx-b">
+        <div class="tx-l1"><span class="t">${esc(t.merchant || t.desc || c.name)}</span><span class="a num">${fmtH(t.amount, s.currency)}</span></div>
+        <div class="tx-l2"><span class="mt">🔒&nbsp;Moved to Mine<i>·</i>${esc(c.name)}</span></div></div>
+        <button class="tx-tg priv" data-act="shareBack" data-id="${t.id}" title="In My spending. Tap to bring it back to shared" aria-label="Bring back to shared">${icon('lock')}</button></div></div>`;
+    }
     const c = t.kind === 'transfer' ? { icon: '⇄', name: 'Payment' } : cat(s, t.category);
     const payer = mem(s, t.paidBy), multi = members(s).length > 1, me = meId(s);
     const pers = t.split?.mode === 'personal';
@@ -635,10 +658,12 @@
 
   function vTransactions(s) {
     const q = UI.q.toLowerCase();
-    const months = [...new Set(txs(s).map(t => t.date.slice(0, 7)))].sort().reverse();
-    let list = txs(s).filter(t => (UI.fMonth === 'all' || t.date.startsWith(UI.fMonth)) && (!UI.fCat || t.category === UI.fCat) && (!UI.fMem || t.paidBy === UI.fMem || t.toMember === UI.fMem) && (!q || ((t.merchant || '') + ' ' + (t.desc || '') + ' ' + (t.note || '') + ' ' + t.amount + (t.cash ? ' cash' : '') + (t.origCurrency ? ' ' + t.origCurrency : '')).toLowerCase().includes(q)));
+    const months = [...new Set([...txs(s), ...(showMoved() ? movedFrom(s) : [])].map(t => t.date.slice(0, 7)))].sort().reverse();
+    const keep = (t, payer = t.paidBy) => (UI.fMonth === 'all' || t.date.startsWith(UI.fMonth)) && (!UI.fCat || t.category === UI.fCat) && (!UI.fMem || payer === UI.fMem || t.toMember === UI.fMem) && (!q || ((t.merchant || '') + ' ' + (t.desc || '') + ' ' + (t.note || '') + ' ' + t.amount + (t.cash ? ' cash' : '') + (t.origCurrency ? ' ' + t.origCurrency : '')).toLowerCase().includes(q));
+    const list = txs(s).filter(t => keep(t));
     const total = sum(list.filter(t => t.kind === 'expense'), 'amount');
-    const groups = {}; list.slice(0, 600).forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
+    const shown = withMoved(s, list, keep), multi = members(s).length > 1;
+    const groups = {}; shown.slice(0, 600).forEach(t => (groups[t.date] = groups[t.date] || []).push(t));
     return `<div class="page-head"><div><h1>Transactions</h1><div class="sub">${list.length} items · ${fmt(total)} spent</div></div>
         <div class="row"><button class="btn hide-m" data-act="exportCsv">${icon('download')} CSV</button><a class="btn" href="#/import">${icon('upload')} Import</a><button class="btn primary" data-act="add">${icon('plus')} Add</button></div></div>
       <div class="card" style="margin-bottom:16px;padding:14px"><div class="row">
@@ -647,8 +672,9 @@
         <select class="input" id="fCat" style="width:auto"><option value="">All categories</option>${cats(s).map(c => `<option value="${c.id}" ${UI.fCat === c.id ? 'selected' : ''}>${c.icon} ${esc(c.name)}</option>`).join('')}</select>
         ${members(s).length > 1 ? `<select class="input" id="fMem" style="width:auto"><option value="">Everyone</option>${members(s).map(m => `<option value="${m.id}" ${UI.fMem === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>` : ''}
         ${UI.q || UI.fMonth !== 'all' || UI.fCat || UI.fMem ? `<button class="btn sm" data-act="clearFilters">Clear</button>` : ''}
+        ${multi ? `<div class="seg" role="group" aria-label="Show"><button data-act="movedMode" data-v="1" class="${showMoved() ? 'on' : ''}">Shared + Mine</button><button data-act="movedMode" data-v="0" class="${showMoved() ? '' : 'on'}">Shared only</button></div>` : ''}
       </div></div>
-      <div class="card">${list.length ? `<div class="tx-list">${Object.entries(groups).map(([d, ts]) => `<div class="tx-day">${dayLabel(d)}</div>${ts.map(t => txRow(s, t)).join('')}`).join('')}</div>${list.length > 600 ? '<p class="muted small">Showing first 600 — narrow the filters.</p>' : ''}` : emptyState('🔍', txs(s).length ? 'No matches.' : 'No transactions yet.', !txs(s).length)}</div>`;
+      <div class="card">${hintOn(s) && shown.length ? swipeHint() : ''}${shown.length ? `<div class="tx-list">${Object.entries(groups).map(([d, ts]) => `<div class="tx-day">${dayLabel(d)}</div>${ts.map(t => txRow(s, t)).join('')}`).join('')}</div>${shown.length > 600 ? '<p class="muted small">Showing first 600 — narrow the filters.</p>' : ''}` : emptyState('🔍', txs(s).length ? 'No matches.' : 'No transactions yet.', !txs(s).length)}</div>`;
   }
 
   const DRAFT_PAGE = 200; // review table renders in pages: 10 000 rows with a select each would freeze the page
@@ -1261,11 +1287,17 @@
   }
 
   // ---------- actions ----------
+  // the row stays in place after a move, so a double tap would hit the new toggle and undo the move at once: ignore the 2nd tap
+  let lastTap = { id: '', t: 0 };
+  const tapTooSoon = id => { const n = Date.now(), r = lastTap.id === id && n - lastTap.t < 700; lastTap = { id, t: n }; return r; };
   const ACT = {
     add: () => space() && openTx(null),
     edit: el => openTx(space().tx[el.dataset.id]),
-    toggleSplit: el => makePersonal(el.dataset.id),
-    shareBack: el => shareBack(el.dataset.id),
+    toggleSplit: el => { if (tapTooSoon(el.dataset.id)) return; makePersonal(el.dataset.id); flashRow(el.dataset.id); },
+    shareBack: el => { if (tapTooSoon(el.dataset.id)) return; shareBack(el.dataset.id); flashRow(el.dataset.id); },
+    movedMode: el => { LOC.showMoved = el.dataset.v === '1'; persistLoc(); render(); },
+    movedTap: () => toast('This one is in Mine now. Swipe left or tap 🔒 to bring it back'),
+    hintClose: el => { LOC.hintDone = true; persistLoc(); const h = el.closest('.swipe-hint'); if (h) { h.classList.add('bye'); setTimeout(render, 260); } else render(); },
     mineMode: el => { UI.mineShared = el.dataset.v === 'all'; render(); },
     close: requestClose,
     cancel: closeModal,
@@ -1360,6 +1392,8 @@
   }
   function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 
+  // a row that just changed look (shared ↔ crossed out) glows softly once
+  const flashRow = id => { const r = [...document.querySelectorAll('#main .tx')].find(x => x.dataset.id === id); if (r) r.classList.add('flash'); };
   // soft entrance for a new page: the page and its first list rows ease in, once (later re-renders stay still)
   let pageT;
   function pageIn() {
@@ -1404,11 +1438,16 @@
       if (lock !== 'x') return;
       swipeEnd = Date.now(); swipeEl = w;
       if (ev.type === 'pointerup' && -dx >= th) {
-        const act = w.dataset.swipe, id = w.dataset.id;
+        const act = w.dataset.swipe, id = w.dataset.id, run = act === 'shareBack' ? shareBack : makePersonal;
+        if (route() !== 'mine' && (act === 'shareBack' || showMoved())) { // stays in this list: shared ↔ crossed out
+          w.classList.add('gone-soft'); row.style.transition = 'transform .38s cubic-bezier(.34,1.2,.64,1)'; row.style.transform = 'translateX(0)';
+          setTimeout(() => { run(id); if (w.isConnected) render(); flashRow(id); }, 300);
+          return;
+        }
         w.classList.add('gone'); w.style.height = w.offsetHeight + 'px';
         row.style.transition = 'transform .28s cubic-bezier(.4,0,.2,1)'; row.style.transform = 'translateX(-104%)';
         setTimeout(() => { w.style.height = '0px'; }, 180);
-        setTimeout(() => { (act === 'shareBack' ? shareBack : makePersonal)(id); if (w.isConnected) render(); }, 440);
+        setTimeout(() => { run(id); if (w.isConnected) render(); }, 440);
       } else {
         row.style.transition = 'transform .45s cubic-bezier(.34,1.3,.64,1)'; row.style.transform = 'translateX(0)';
         w.classList.remove('arm'); w.style.removeProperty('--p');

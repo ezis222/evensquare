@@ -50,6 +50,7 @@
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
     share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+    chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 4.6a3.2 3.2 0 0 1 0 6.2M21 20a6 6 0 0 0-3.6-5.5"/>',
     check: '<path d="M20 6 9 17l-5-5"/>', lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   };
@@ -422,7 +423,7 @@
   }
 
   // ---------- routing & shell ----------
-  const VIEWS = [['dashboard', 'Shared', 'home'], ['mine', 'My spending', 'lock'], ['transactions', 'Transactions', 'list'], ['import', 'Import', 'upload'], ['settle', 'Settle up', 'scale'], ['settings', 'Settings', 'settings']];
+  const VIEWS = [['dashboard', 'Shared', 'home'], ['analytics', 'Analytics', 'chart'], ['mine', 'My spending', 'lock'], ['transactions', 'Transactions', 'list'], ['import', 'Import', 'upload'], ['settle', 'Settle up', 'scale'], ['settings', 'Settings', 'settings']];
   const route = () => (location.hash.replace(/^#\/?/, '') || 'dashboard').split('?')[0];
   let viewMonth = thisMonth();
   let charts = [];
@@ -431,7 +432,7 @@
   function renderShell() {
     const r = route();
     $('#nav').innerHTML = VIEWS.map(([id, label, ic]) => `<a href="#/${id}" class="${r === id ? 'on' : ''}">${icon(ic)}<span>${label}</span></a>`).join('');
-    const tab = (id, label, ic) => `<a href="#/${id}" class="${r === id ? 'on' : ''}">${icon(ic)}${label}</a>`;
+    const tab = (id, label, ic) => `<a href="#/${id}" class="${r === id || (id === 'dashboard' && r === 'analytics') ? 'on' : ''}">${icon(ic)}${label}</a>`;
     $('#tabbar').innerHTML = tab('dashboard', 'Shared', 'home') + tab('mine', 'Mine', 'lock') + `<a data-act="add" href="javascript:void 0"><span class="add">${icon('plus')}</span></a>` + tab('transactions', 'Activity', 'list') + tab('settle', 'Settle', 'scale') + tab('settings', 'Settings', 'settings');
     const ss = Object.values(DB.spaces).filter(x => !x.personal);
     $('#spaceSelect').innerHTML = ss.map(s => `<option value="${s.id}" ${s.id === LOC.activeId ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + '<option value="__new">+ New space…</option><option value="__join">⇄ Join shared space…</option>';
@@ -442,6 +443,7 @@
     renderPill();
   }
 
+  let drawRaf = 0;
   function render() {
     charts.forEach(c => c.destroy()); charts = [];
     // invite link: #/join/<driveFileId>
@@ -453,9 +455,12 @@
     const s = space(), m = $('#main');
     if (!s || !sharedSpace()) { m.innerHTML = vOnboarding(); return; }
     const r = route();
-    const fn = { mine: vMine, dashboard: vDashboard, transactions: vTransactions, import: vImport, settle: vSettle, settings: vSettings }[r] || vDashboard;
+    const fn = { analytics: vAnalytics, mine: vMine, dashboard: vDashboard, transactions: vTransactions, import: vImport, settle: vSettle, settings: vSettings }[r] || vDashboard;
     m.innerHTML = fn(s);
-    if (r === 'dashboard' || r === 'settle' || r === 'mine') requestAnimationFrame(() => drawCharts(s));
+    // one chart pass per frame: quick taps can render twice before the frame, and two passes would fight over a canvas
+    cancelAnimationFrame(drawRaf);
+    if (r === 'dashboard' || r === 'settle' || r === 'mine') drawRaf = requestAnimationFrame(() => drawCharts(s));
+    if (r === 'analytics') drawRaf = requestAnimationFrame(anDraw);
   }
   function softRender() { const a = document.activeElement; if (a && $('#main').contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) { renderShell(); return; } if ($('#modalRoot').children.length) { renderShell(); return; } render(); }
 
@@ -492,6 +497,14 @@
     return `<div class="month-switch"><button class="btn icon sm" data-act="month" data-d="-1" aria-label="Previous month">${icon('left')}</button><b>${monthLabel(viewMonth)}</b><button class="btn icon sm" data-act="month" data-d="1" aria-label="Next month">${icon('right')}</button></div>`;
   }
 
+  // "Analytics" button under the hero: small, with a 6-month sparkline so it already says something
+  function anEntry(s, all) {
+    const ms = Array.from({ length: 6 }, (_, i) => shiftMonth(thisMonth(), i - 5));
+    const v = ms.map(mk => sum(all.filter(t => t.kind === 'expense' && t.date.startsWith(mk)), 'amount')), mx = Math.max(1, ...v);
+    const pts = v.map((x, i) => `${(i * 20).toFixed(1)},${(26 - x / mx * 22).toFixed(1)}`).join(' ');
+    return `<a class="an-entry" href="#/analytics"><span class="an-e-ic">${icon('chart')}</span><span class="an-e-t"><b>Analytics</b><span>Categories, trends, compare</span></span>
+      <svg class="an-spark" viewBox="-2 0 104 30" aria-hidden="true"><polyline points="${pts}"/><circle cx="100" cy="${(26 - v[5] / mx * 22).toFixed(1)}" r="2.6"/></svg>${icon('right')}</a>`;
+  }
   function vDashboard(s) {
     const all = txs(s), ms = members(s), me = meId(s), multi = ms.length > 1;
     const debts = settleUp(balances(s, all));
@@ -522,7 +535,7 @@
       ${s.demo ? `<div class="card demo-bar"><div><b>You’re exploring sample data.</b> <span class="muted">Click around, add or delete anything. Nothing here is synced.</span></div><div class="row"><button class="btn sm" data-act="demoDelete">Remove sample</button><button class="btn sm primary" data-act="demoLeave">Start my own space ${icon('arrow')}</button></div></div>` : ''}
       <div class="page-head"><div><h1>${esc(s.name)}</h1><div class="sub">${ms.map(m => esc(m.name)).join(' · ')}</div></div><div class="row"><button class="btn sm" data-act="summary" title="Monthly summary" aria-label="Monthly summary">${icon('file')}<span class="hide-m">Monthly summary</span></button>${monthSwitch()}</div></div>
       <div class="grid g-3-2" style="margin-bottom:16px">
-        <div class="card hero">${hero}</div>
+        <div class="dash-l"><div class="card hero">${hero}</div>${anEntry(s, all)}</div>
         <div class="card">
           <div class="card-h"><h3>${monthLabel(viewMonth)} · this month only</h3></div>
           ${!multi ? `<p class="muted">Add a person in Settings to split costs.</p>` : monthDebts.length ? monthDebts.map(d => `<div class="row" style="justify-content:space-between;padding:6px 0"><span>${debtText(s, d)}</span><b class="num">${fmt(d.amount)}</b></div>`).join('') : `<p class="muted" style="margin:0">Even this month.</p>`}
@@ -906,6 +919,311 @@
       const ds = ms.map(m => ({ label: m.name, data: months.map(mk => r2(balances(s, all.filter(t => t.date.slice(0, 7) <= mk))[m.id] || 0)), borderColor: cssVar(m.color), backgroundColor: cssVar(m.color), borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, cubicInterpolationMode: 'monotone' }));
       charts.push(new Chart(bl, { type: 'line', data: { labels: months.map(m => monthLabel(m, true)), datasets: ds }, options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false }, tooltip: tip }, scales } }));
     }
+  }
+
+  // ---------- analytics ----------
+  // One screen, many angles: Shared / Mine / Both, a time range, categories over time, compare periods,
+  // year heatmap + weekdays, top shops + who paid. Tapping a bar, row or day opens the expenses behind it.
+  const AN = { src: 'shared', range: '12m', from: '', to: '', group: '', off: [], chart: 'stack', cmp: 'mom', cmpA: '', cmpB: '', same: true, year: '', hmLeft: null, shops: 'total', shopsAll: false, catsAll: false, cmpAll: false, dd: null, _: null };
+  const AN_COL = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#6250d6', '#e34948', '#0e9bb0', '#9a7b4f', '#7d9b2c', '#b85cc9', '#5e7890', '#d4813a', '#3f9e8f', '#c9577a', '#8f8f3a'];
+  const dayMs = 864e5;
+  const dDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / dayMs); // b - a in days
+  const mLast = mk => { const [y, m] = mk.split('-').map(Number); return `${mk}-${pad(new Date(y, m, 0).getDate())}`; };
+  const monday = d => addDays(d, -((new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7));
+  const shortD = (d, yr) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, yr ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+  const longD = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const pct = (a, b) => b ? (a - b) / Math.abs(b) * 100 : null;
+  const pctS = p => Math.abs(p) >= 1000 ? '>999%' : Math.abs(p).toFixed(0) + '%';
+  const anCat = id => { const sh = sharedSpace(), p = DB.spaces.personal; return (sh && sh.categories[id]) || (p && p.categories[id]) || { name: 'Other', icon: '📦' }; };
+  // a period as words: "Dec 2026", "2026", "1 – 3 Dec 2026"
+  function perLabel(a, b) {
+    if (a.slice(5) === '01-01' && b.slice(5) === '12-31' && a.slice(0, 4) === b.slice(0, 4)) return a.slice(0, 4);
+    if (a.slice(8) === '01' && b === mLast(a.slice(0, 7))) return monthLabel(a.slice(0, 7));
+    const cy = a.slice(0, 4) === today().slice(0, 4) && b.slice(0, 4) === a.slice(0, 4);
+    if (a === b) return shortD(a, !cy);
+    if (a.slice(0, 7) === b.slice(0, 7)) return `${+a.slice(8)}–${+b.slice(8)} ${monthLabel(a.slice(0, 7), true)}${cy ? '' : ' ' + a.slice(0, 4)}`;
+    return a.slice(0, 4) === b.slice(0, 4) ? `${shortD(a)} – ${shortD(b, !cy)}` : `${shortD(a, true)} – ${shortD(b, true)}`;
+  }
+  // every expense the chosen source covers, as flat rows (amount = what counts for this view)
+  function anItems() {
+    const sh = sharedSpace(), p = DB.spaces.personal, out = [];
+    const known = id => ((sh && sh.categories[id]) || (p && p.categories[id])) ? id : 'other';
+    const add = (t, amount, src, s) => out.push({ id: t.id, date: t.date, amount, full: t.amount, cat: known(t.category), merchant: String(t.merchant || t.desc || '').trim(), paidBy: t.paidBy, src, sp: s.id });
+    if (AN.src !== 'mine' && sh) txs(sh).forEach(t => { if (t.kind === 'expense') add(t, t.amount, 's', sh); });
+    if (AN.src !== 'shared' && p) txs(p).forEach(t => { if (t.kind === 'expense') add(t, t.amount, 'p', p); });
+    if (AN.src === 'mine') Object.values(DB.spaces).filter(x => !x.personal).forEach(s => { const me = meId(s); txs(s).forEach(t => { if (t.kind !== 'expense') return; const v = shares(s, t)[me] || 0; if (Math.abs(v) > 0.004) add(t, r2(v), 'm', s); }); });
+    return out;
+  }
+  function anRange(items) {
+    const r = anRange0(items);
+    if (['3m', 'y', '12m'].includes(AN.range) && items.length) { const minD = items.reduce((m, x) => x.date < m ? x.date : m, r[1]); if (minD > r[0] && minD <= r[1]) r[0] = AN.group === 'week' || dDiff(minD, r[1]) < 60 ? minD : minD.slice(0, 7) + '-01'; }
+    return r;
+  }
+  function anRange0(items) {
+    const t = today(), mk = thisMonth(), y = t.slice(0, 4);
+    const maxD = items.reduce((m, x) => x.date > m ? x.date : m, t), minD = items.reduce((m, x) => x.date < m ? x.date : m, t);
+    switch (AN.range) {
+      case 'm': return [mk + '-01', maxD.slice(0, 7) === mk ? maxD : t];
+      case '3m': return [shiftMonth(mk, -2) + '-01', t];
+      case 'y': return [y + '-01-01', t];
+      case 'ly': return [(+y - 1) + '-01-01', (+y - 1) + '-12-31'];
+      case 'all': return [minD, maxD];
+      case 'custom': { const a = AN.from || shiftMonth(mk, -2) + '-01', b = AN.to || t; return a <= b ? [a, b] : [b, a]; }
+      default: return [shiftMonth(mk, -11) + '-01', t]; // 12m
+    }
+  }
+  const anGroups = days => [['day', 'Day', days <= 120], ['week', 'Week', days > 10 && days <= 800], ['month', 'Month', days > 40], ['year', 'Year', days > 400]].filter(g => g[2]);
+  function anGroup(days) { const ok = anGroups(days).map(g => g[0]); if (AN.group && ok.includes(AN.group)) return AN.group; return days <= 45 ? 'day' : days <= 190 ? 'week' : days <= 1460 ? 'month' : 'year'; }
+  function anBuckets(from, to, g) {
+    const out = [], multiYear = from.slice(0, 4) !== to.slice(0, 4);
+    if (g === 'year') for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) out.push({ key: '' + y, from: `${y}-01-01`, to: `${y}-12-31`, label: '' + y });
+    else if (g === 'month') { for (let mk = from.slice(0, 7), i = 0; mk <= to.slice(0, 7); mk = shiftMonth(mk, 1), i++) out.push({ key: mk, from: mk + '-01', to: mLast(mk), label: monthLabel(mk, true) + (multiYear && (i === 0 || mk.endsWith('-01')) ? ' ’' + mk.slice(2, 4) : '') }); }
+    else if (g === 'week') { for (let w = monday(from); w <= to; w = addDays(w, 7)) out.push({ key: w, from: w, to: addDays(w, 6), label: shortD(w) }); }
+    else { for (let d = from; d <= to; d = addDays(d, 1)) out.push({ key: d, from: d, to: d, label: shortD(d) }); }
+    out.forEach(b => { if (b.from < from) b.from = from; if (b.to > to) b.to = to; });
+    return out;
+  }
+  const bKey = (d, g) => g === 'year' ? d.slice(0, 4) : g === 'month' ? d.slice(0, 7) : g === 'week' ? monday(d) : d;
+  const byCatSum = list => { const m = {}; list.forEach(x => m[x.cat] = (m[x.cat] || 0) + x.amount); return m; };
+  // compare presets → [A from, A to, B from, B to]
+  function anCmpRange(items) {
+    const t = today(), mk = thisMonth(), y = +t.slice(0, 4), dom = +t.slice(8), same = AN.same;
+    const cut = m => `${m}-${pad(Math.min(dom, +mLast(m).slice(8)))}`;
+    if (AN.cmp === 'yoy') { const pm = (y - 1) + mk.slice(4); return [mk + '-01', same ? t : mLast(mk), pm + '-01', same ? cut(pm) : mLast(pm)]; }
+    if (AN.cmp === 'ytd') return [y + '-01-01', same ? t : y + '-12-31', (y - 1) + '-01-01', same ? cut((y - 1) + t.slice(4, 7)) : (y - 1) + '-12-31'];
+    if (AN.cmp === 'q') return [shiftMonth(mk, -2) + '-01', t, shiftMonth(mk, -5) + '-01', mLast(shiftMonth(mk, -3))];
+    if (AN.cmp === '12') return [shiftMonth(mk, -11) + '-01', t, shiftMonth(mk, -23) + '-01', mLast(shiftMonth(mk, -12))];
+    if (AN.cmp === 'custom') {
+      const per = v => v.length === 4 ? [v + '-01-01', v + '-12-31'] : [v + '-01', mLast(v)];
+      const opts = anPeriods(items); const a = opts.includes(AN.cmpA) ? AN.cmpA : mk, b = opts.includes(AN.cmpB) ? AN.cmpB : shiftMonth(mk, -1);
+      return [...per(a), ...per(b)];
+    }
+    const pm = shiftMonth(mk, -1); return [mk + '-01', same ? t : mLast(mk), pm + '-01', same ? cut(pm) : mLast(pm)]; // mom
+  }
+  const anPeriods = items => { const ms = [...new Set([thisMonth(), shiftMonth(thisMonth(), -1), ...items.map(x => x.date.slice(0, 7))])].sort().reverse(); return [...new Set(ms.map(m => m.slice(0, 4)))].flatMap(y => [y, ...ms.filter(m => m.startsWith(y))]); };
+  const inR = (list, a, b) => list.filter(x => x.date >= a && x.date <= b);
+
+  function vAnalytics(s) {
+    const all = anItems(), multi = members(s).length > 1;
+    const [from, to] = anRange(all), days = dDiff(from, to) + 1;
+    const g = anGroup(days), off = new Set(AN.off);
+    const inRange = inR(all, from, to);
+    const totals = byCatSum(inRange), catIds = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
+    const offN = catIds.filter(c => off.has(c)).length; // hidden ones that exist in this range (AN.off can hold ids from other ranges/sources)
+    const colOf = {}; catIds.forEach((c, i) => colOf[c] = AN_COL[i % AN_COL.length]);
+    const vis = inRange.filter(x => !off.has(x.cat));
+    const total = sum(vis, 'amount');
+    const pFrom = addDays(from, -days), pTo = addDays(from, -1), prevList = inR(all, pFrom, pTo).filter(x => !off.has(x.cat)), prev = sum(prevList, 'amount');
+    const d = pct(total, prev), perMonth = days >= 58;
+    const nMonths = (+to.slice(0, 4) - +from.slice(0, 4)) * 12 + (+to.slice(5, 7) - +from.slice(5, 7)) + 1;
+    const avg = perMonth ? total / nMonths : total / days;
+    const visTot = byCatSum(vis), visIds = catIds.filter(c => !off.has(c));
+    AN._ = { all, from, to, g, buckets: anBuckets(from, to, g), visIds, colOf, vis, s };
+    const srcSeg = `<div class="seg an-src" role="group" aria-label="Whose money">${[['shared', multi ? 'Shared' : 'Space'], ['mine', 'Mine'], ['both', 'Both']].map(([v, l]) => `<button data-act="anSrc" data-v="${v}" class="${AN.src === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    const R = [['m', 'This month'], ['3m', '3 months'], ['y', 'This year'], ['12m', '12 months'], ['ly', 'Last year'], ['all', 'All time'], ['custom', 'Custom']];
+    const srcNote = { shared: 'Whole shared space', mine: 'My private items + my share of shared', both: 'Shared space + my private items' }[AN.src];
+
+    // insights: a few plain sentences worth reading
+    const ins = [];
+    if (d != null && Math.abs(d) >= 1) ins.push([d > 0 ? 'up' : 'down', `Spending is <b>${d > 0 ? 'up' : 'down'} ${Math.abs(d).toFixed(0)}%</b> on the ${days} days before (${fmt0(prev)}).`]);
+    const pCat = byCatSum(prevList), movers = visIds.concat(Object.keys(pCat).filter(c => !visIds.includes(c) && !off.has(c))).map(c => [c, (visTot[c] || 0) - (pCat[c] || 0)]).filter(x => Math.abs(x[1]) >= 1).sort((a, b) => b[1] - a[1]);
+    if (prev && movers.length && movers[0][1] > 0) ins.push(['up', `<b>${esc(anCat(movers[0][0]).name)}</b> grew most: +${fmt0(movers[0][1])}.`]);
+    if (prev && movers.length && movers[movers.length - 1][1] < 0) { const m = movers[movers.length - 1]; ins.push(['down', `<b>${esc(anCat(m[0]).name)}</b> fell most: −${fmt0(-m[1])}.`]); }
+    const shopMap = {}; vis.forEach(x => { const k = x.merchant.toLowerCase(); if (!k) return; const o = shopMap[k] = shopMap[k] || { name: x.merchant, total: 0, n: 0, last: '' }; o.total += x.amount; o.n++; if (x.date >= o.last) { o.last = x.date; o.name = x.merchant; } });
+    const shops = Object.entries(shopMap).map(([k, o]) => ({ k, ...o, avg: o.total / o.n }));
+    const freq = shops.slice().sort((a, b) => b.n - a.n)[0];
+    if (freq && freq.n > 1) ins.push(['shop', `Most visited: <b>${esc(freq.name)}</b>, ${freq.n} times, ${fmt0(freq.total)} in all.`]);
+    const dayTot = {}; vis.forEach(x => dayTot[x.date] = (dayTot[x.date] || 0) + x.amount);
+    const big = Object.entries(dayTot).sort((a, b) => b[1] - a[1])[0];
+    if (big) ins.push(['day', `Biggest day: <b>${longD(big[0])}</b>, ${fmt0(big[1])}.`]);
+
+    const kpis = `<div class="grid g-4 an-kpis">
+        <div class="card kpi"><div class="label">Spent</div><div class="value">${fmt0(total)}</div><div class="delta ${d == null ? 'muted' : d > 0 ? 'bad' : 'good'}">${d == null ? 'No data before' : (d > 0 ? '▲ ' : '▼ ') + pctS(d) + ' vs before'}</div></div>
+        <div class="card kpi"><div class="label">${perMonth ? 'Per month' : 'Per day'}</div><div class="value">${fmt0(avg)}</div><div class="delta muted">average</div></div>
+        <div class="card kpi"><div class="label">Expenses</div><div class="value">${vis.length.toLocaleString()}</div><div class="delta muted">${vis.length ? 'avg ' + fmt(total / vis.length) : '—'}</div></div>
+        <div class="card kpi"><div class="label">Top category</div><div class="value an-topcat">${visIds[0] ? anCat(visIds[0]).icon + ' ' + esc(anCat(visIds[0]).name) : '—'}</div><div class="delta muted">${visIds[0] ? fmt0(visTot[visIds[0]]) + ' · ' + Math.round(visTot[visIds[0]] / (total || 1) * 100) + '%' : ''}</div></div>
+      </div>`;
+
+    // categories over time
+    const groups = anGroups(days);
+    const chips = catIds.map(c => `<button class="an-chip ${off.has(c) ? 'off' : ''}" data-act="anCat" data-c="${esc(c)}" aria-pressed="${!off.has(c)}"><i style="background:${colOf[c]}"></i>${anCat(c).icon} ${esc(anCat(c).name)}</button>`).join('');
+    const catList = visIds.slice(0, AN.catsAll ? 99 : 8), maxC = visTot[visIds[0]] || 1, months = Math.max(1, nMonths);
+    const catRows = catList.map(c => `<button class="an-row" data-act="anDd" data-k="cat" data-v="${esc(c)}"><span class="an-n">${anCat(c).icon} ${esc(anCat(c).name)}</span>
+        <span class="track"><span class="fill" style="width:${(visTot[c] / maxC * 100).toFixed(1)}%;background:${colOf[c]}"></span></span>
+        <span class="an-v num">${fmt0(visTot[c])}<small>${Math.round(visTot[c] / (total || 1) * 100)}%${perMonth ? ' · ' + fmt0(visTot[c] / months) + '/mo' : ''}</small></span></button>`).join('');
+    const secCats = `<div class="card an-sec"><div class="card-h"><h3>Categories over time</h3><div class="row an-tools">
+          <div class="seg sm" role="group" aria-label="Chart type">${[['stack', 'Stacked'], ['line', 'Lines'], ['share', '100%']].map(([v, l]) => `<button data-act="anChart" data-v="${v}" class="${AN.chart === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+          ${groups.length > 1 ? `<div class="seg sm" role="group" aria-label="Group by">${groups.map(([v, l]) => `<button data-act="anGroup" data-v="${v}" class="${g === v ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}</div></div>
+        <div class="chart-box an-chart"><canvas id="chAnCat" aria-label="Spending per category over time"></canvas></div>
+        <div class="an-chips">${chips}${offN ? `<button class="an-chip reset" data-act="anCatAll">Show all</button>` : catIds.length > 3 ? `<span class="muted small an-hint">Tap a category to hide it. Tap a bar for its expenses.</span>` : ''}</div>
+        <div class="an-rows">${catRows}</div>
+        ${visIds.length > 8 ? `<button class="lnk an-more" data-act="anCatsAll">${AN.catsAll ? 'Show fewer' : `Show all ${visIds.length} categories`}</button>` : ''}</div>`;
+
+    // compare
+    const [aF, aT, bF, bT] = anCmpRange(all);
+    const A = inR(all, aF, aT).filter(x => !off.has(x.cat)), B = inR(all, bF, bT).filter(x => !off.has(x.cat));
+    const sA = sum(A, 'amount'), sB = sum(B, 'amount'), cA = byCatSum(A), cB = byCatSum(B);
+    const cmpCats = [...new Set([...Object.keys(cA), ...Object.keys(cB)])].map(c => ({ c, a: cA[c] || 0, b: cB[c] || 0 })).filter(x => Math.abs(x.a) > 0.004 || Math.abs(x.b) > 0.004).sort((x, y) => Math.abs(y.a - y.b) - Math.abs(x.a - x.b));
+    const maxAB = Math.max(1, ...cmpCats.map(x => Math.max(x.a, x.b))), dAB = pct(sA, sB);
+    const canSame = ['mom', 'yoy', 'ytd'].includes(AN.cmp);
+    const periods = AN.cmp === 'custom' ? anPeriods(all) : [];
+    const perOpt = (sel, def) => periods.map(p => `<option value="${p}" ${(sel || def) === p ? 'selected' : ''}>${p.length === 4 ? 'Year ' + p : monthLabel(p)}</option>`).join('');
+    const secCmp = `<div class="card an-sec"><div class="card-h"><h3>Compare periods</h3></div>
+        <div class="an-scroll"><div class="an-pills">${[['mom', 'Month vs last'], ['yoy', 'Month vs a year ago'], ['ytd', 'Year vs last year'], ['q', '3 months vs 3 before'], ['12', '12 months vs 12 before'], ['custom', 'Pick two']].map(([v, l]) => `<button class="chip ${AN.cmp === v ? 'on' : ''}" data-act="anCmp" data-v="${v}">${l}</button>`).join('')}</div></div>
+        ${AN.cmp === 'custom' ? `<div class="row an-pick"><select class="input" id="anCmpA" aria-label="Period A">${perOpt(AN.cmpA, thisMonth())}</select><span class="muted">vs</span><select class="input" id="anCmpB" aria-label="Period B">${perOpt(AN.cmpB, shiftMonth(thisMonth(), -1))}</select></div>` : ''}
+        ${canSame ? `<label class="an-same"><input type="checkbox" id="anSame" ${AN.same ? 'checked' : ''}> Same days only <span class="muted small">(fair while the current period is still running)</span></label>` : ''}
+        <div class="an-ab"><div><span class="an-dot a"></span><span class="muted small">${esc(perLabel(aF, aT))}</span><b class="num">${fmt0(sA)}</b></div>
+          <div class="an-delta ${dAB == null ? '' : dAB > 0 ? 'bad' : 'good'}">${dAB == null ? '—' : (dAB > 0 ? '▲ ' : '▼ ') + pctS(dAB)}<small>${sA - sB >= 0 ? '+' : '−'}${fmt0(Math.abs(sA - sB))}</small></div>
+          <div><span class="an-dot b"></span><span class="muted small">${esc(perLabel(bF, bT))}</span><b class="num">${fmt0(sB)}</b></div></div>
+        <div class="an-cmp">${cmpCats.slice(0, AN.cmpAll ? 99 : 10).map(x => { const df = x.a - x.b, p = pct(x.a, x.b); return `<button class="an-crow" data-act="anDd" data-k="cmp" data-v="${esc(x.c)}">
+            <span class="an-n">${anCat(x.c).icon} ${esc(anCat(x.c).name)}</span>
+            <span class="an-bars"><span class="fill a" style="width:${(Math.max(0, x.a) / maxAB * 100).toFixed(1)}%"></span><span class="fill b" style="width:${(Math.max(0, x.b) / maxAB * 100).toFixed(1)}%"></span></span>
+            <span class="an-v num">${fmt0(x.a)}<small>${fmt0(x.b)}</small></span>
+            <span class="an-chg ${Math.abs(df) < 0.5 ? '' : df > 0 ? 'bad' : 'good'}">${Math.abs(df) < 0.5 ? '=' : (df > 0 ? '▲' : '▼') + (p == null ? ' new' : ' ' + pctS(p))}</span></button>`; }).join('') || '<p class="muted small">Nothing in these periods.</p>'}</div>
+        ${cmpCats.length > 10 ? `<button class="lnk an-more" data-act="anCmpAll">${AN.cmpAll ? 'Show fewer' : `Show all ${cmpCats.length}`}</button>` : ''}</div>`;
+
+    // year heatmap + weekdays
+    const years = [...new Set([today().slice(0, 4), ...all.map(x => x.date.slice(0, 4))])].sort().reverse();
+    const yr = years.includes(AN.year) ? AN.year : to.slice(0, 4);
+    const yDay = {}; all.forEach(x => { if (!off.has(x.cat) && x.date.startsWith(yr)) yDay[x.date] = (yDay[x.date] || 0) + x.amount; });
+    const pos = Object.values(yDay).filter(v => v > 0).sort((a, b) => a - b), q = f => pos[Math.min(pos.length - 1, Math.floor(pos.length * f))];
+    const cuts = pos.length ? [q(.25), q(.5), q(.75), q(.92)] : [];
+    const lvl = v => !(v > 0) ? 0 : v <= cuts[0] ? 1 : v <= cuts[1] ? 2 : v <= cuts[2] ? 3 : 4;
+    const start = monday(yr + '-01-01'), end = yr + '-12-31';
+    let cells = '', mlab = '', col = 0;
+    for (let w = start; w <= end; w = addDays(w, 7), col++) {
+      for (let i = 0; i < 7; i++) {
+        const dd = addDays(w, i);
+        if (!dd.startsWith(yr)) { cells += '<span class="hm-c x"></span>'; continue; }
+        if (dd.slice(8) === '01') mlab += `<span style="grid-column:${col + 1}">${monthLabel(dd.slice(0, 7), true)}</span>`;
+        const v = yDay[dd] || 0;
+        cells += `<button class="hm-c l${lvl(v)}${dd === today() ? ' now' : ''}" data-act="anDay" data-d="${dd}" data-tip="${esc(longD(dd))}: ${v ? esc(fmt(v)) : 'nothing'}" aria-label="${esc(longD(dd))}: ${v ? esc(fmt(v)) : 'nothing'}"></button>`;
+      }
+    }
+    const yTot = sum(Object.values(yDay)), activeDays = pos.length;
+    const wd = [0, 0, 0, 0, 0, 0, 0], wn = [0, 0, 0, 0, 0, 0, 0];
+    { const w0 = (new Date(from + 'T12:00:00Z').getUTCDay() + 6) % 7; for (let i = 0; i < 7; i++) wn[(w0 + i) % 7] = Math.floor(days / 7) + (i < days % 7 ? 1 : 0); }
+    vis.forEach(x => { wd[(new Date(x.date + 'T12:00:00Z').getUTCDay() + 6) % 7] += x.amount; });
+    const wAvg = wd.map((v, i) => wn[i] ? v / wn[i] : 0), wMax = Math.max(1, ...wAvg), wTop = wAvg.indexOf(Math.max(...wAvg));
+    const wNames = Array.from({ length: 7 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + i, 12)).toLocaleDateString(undefined, { weekday: 'short', timeZone: 'UTC' }));
+    const secHeat = `<div class="card an-sec"><div class="card-h"><h3>Every day of ${yr}</h3>${years.length > 1 ? `<select class="input an-sel" id="anYear" aria-label="Year">${years.map(y => `<option ${y === yr ? 'selected' : ''}>${y}</option>`).join('')}</select>` : ''}</div>
+        <div class="muted small" style="margin:-8px 0 12px">${fmt0(yTot)} on ${activeDays} day${activeDays === 1 ? '' : 's'}${activeDays ? ' · ' + fmt0(yTot / activeDays) + ' per spending day' : ''}</div>
+        <div class="hm-wrap" id="hmWrap"><div class="hm-in"><div class="hm-m" style="grid-template-columns:repeat(${col},var(--hm))">${mlab}</div>
+          <div class="hm-g"><div class="hm-d">${wNames.map((n, i) => `<span>${i % 2 ? '' : esc(n)}</span>`).join('')}</div><div class="hm" style="grid-template-columns:repeat(${col},var(--hm))">${cells}</div></div></div></div>
+        <div class="hm-key muted small"><span>Less</span>${[0, 1, 2, 3, 4].map(i => `<span class="hm-c l${i}"></span>`).join('')}<span>More</span><span class="hm-tip">Tap a day for its expenses</span></div>
+        <h3 class="an-sub">Average by weekday <span class="muted small">· ${esc(s.currency)} · ${esc(perLabel(from, to))}</span></h3>
+        <div class="an-wd">${wAvg.map((v, i) => `<div class="an-wdc ${i === wTop && v > 0 ? 'top' : ''}" data-tip="${esc(wNames[i])}: ${esc(fmt(v))} on average"><span class="an-wdb"><span style="height:${(v / wMax * 100).toFixed(1)}%"></span></span><b class="num">${Math.round(v).toLocaleString()}</b><span>${esc(wNames[i])}</span></div>`).join('')}</div></div>`;
+
+    // top shops + who paid
+    const sk = { total: (a, b) => b.total - a.total, n: (a, b) => b.n - a.n || b.total - a.total, avg: (a, b) => b.avg - a.avg }[AN.shops] || ((a, b) => b.total - a.total);
+    const shopList = shops.sort(sk), shown = shopList.slice(0, AN.shopsAll ? 200 : 10);
+    const metric = o => AN.shops === 'n' ? o.n : AN.shops === 'avg' ? o.avg : o.total, maxS = Math.max(1, ...shown.map(metric));
+    const secShops = `<div class="card an-sec"><div class="card-h"><h3>Top shops</h3><div class="seg sm" role="group" aria-label="Sort shops">${[['total', 'Total'], ['n', 'Visits'], ['avg', 'Average']].map(([v, l]) => `<button data-act="anShops" data-v="${v}" class="${AN.shops === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        <div class="an-shops">${shown.map((o, i) => `<button class="an-shop" data-act="anDd" data-k="shop" data-v="${esc(o.k)}"><span class="an-rk num">${i + 1}</span><span class="an-sb"><span class="an-n">${esc(o.name)}</span><span class="track"><span class="fill" style="width:${(metric(o) / maxS * 100).toFixed(1)}%"></span></span></span>
+            <span class="an-v num">${AN.shops === 'n' ? o.n + '×' : fmt0(AN.shops === 'avg' ? o.avg : o.total)}<small>${AN.shops === 'n' ? fmt0(o.total) : o.n + '× · avg ' + fmt0(o.avg)}</small></span></button>`).join('') || '<p class="muted small">No shop names in this range.</p>'}</div>
+        ${shopList.length > 10 ? `<button class="lnk an-more" data-act="anShopsAll">${AN.shopsAll ? 'Show fewer' : `Show all ${shopList.length} shops`}</button>` : ''}</div>`;
+    let secWho = '';
+    if (multi && AN.src !== 'mine') {
+      const shared = vis.filter(x => x.src === 's'), ms = members(s);
+      const rows = ms.map(m => { const paid = sum(shared.filter(x => x.paidBy === m.id), 'amount'); const share = sum(shared, x => { const t = s.tx[x.id]; return t ? shares(s, t)[m.id] || 0 : 0; }); return { m, paid, share }; });
+      const maxW = Math.max(1, ...rows.map(r => Math.max(r.paid, r.share)));
+      secWho = `<div class="card an-sec"><div class="card-h"><h3>Who paid</h3><span class="muted small">shared expenses</span></div>
+        <div class="chart-box an-chart sm"><canvas id="chAnWho" aria-label="Who paid, over time"></canvas></div>
+        <div class="an-who">${rows.map(r => `<button class="an-wrow" data-act="anDd" data-k="who" data-v="${esc(r.m.id)}">${avatar(r.m, 1)}<span class="an-n">${esc(r.m.name)}</span>
+          <span class="an-bars"><span class="fill" style="width:${(r.paid / maxW * 100).toFixed(1)}%;background:${mColor(r.m)}"></span><span class="fill b" style="width:${(r.share / maxW * 100).toFixed(1)}%"></span></span>
+          <span class="an-v num">${fmt0(r.paid)}<small>share ${fmt0(r.share)}</small></span></button>`).join('')}</div>
+        <p class="muted small" style="margin:8px 0 0">Coloured bar = paid · grey bar = their share.</p></div>`;
+    }
+
+    return `<div class="page-head an-head"><div><a class="an-back" href="#/dashboard">${icon('left')}<span>${esc(s.name)}</span></a><h1>Analytics</h1><div class="sub">${esc(perLabel(from, to))} · ${esc(srcNote)}</div></div></div>
+      <div class="an-bar"><div class="an-scroll"><div class="an-pills">${srcSeg}<span class="an-sep"></span>${R.map(([v, l]) => `<button class="chip ${AN.range === v ? 'on' : ''}" data-act="anRange" data-v="${v}">${l}</button>`).join('')}</div></div>
+        ${AN.range === 'custom' ? `<div class="row an-pick"><input class="input" type="date" id="anFrom" value="${esc(from)}" aria-label="From"><span class="muted">to</span><input class="input" type="date" id="anTo" value="${esc(to)}" aria-label="To"></div>` : ''}
+        ${offN ? `<div class="an-focus">Showing ${catIds.length - offN} of ${catIds.length} categories <button class="lnk" data-act="anCatAll">Show all</button></div>` : ''}</div>
+      ${inRange.length ? `${kpis}
+      ${ins.length ? `<div class="card an-ins">${ins.map(([k, t]) => `<div class="an-i ${k}"><span class="an-ii">${{ up: '↗', down: '↘', shop: '🛍', day: '📅' }[k]}</span><span>${t}</span></div>`).join('')}</div>` : ''}
+      ${secCats}
+      <div class="grid g-2 an-two">${secCmp}${secShops}</div>
+      ${secHeat}
+      ${secWho}` : `<div class="card">${emptyState('📊', all.length ? 'Nothing in this range. Try a longer one.' : 'No expenses yet. Add or import some to see analytics.', false)}</div>`}`;
+  }
+
+  function anDraw() {
+    const X = AN._; if (!X || !window.Chart) return;
+    const ink2 = cssVar('--ink-2'), grid = cssVar('--grid'), surface = cssVar('--surface');
+    Chart.defaults.font.family = "Geist, Inter, system-ui, sans-serif"; Chart.defaults.color = ink2;
+    const tip = { backgroundColor: cssVar('--ink'), titleColor: cssVar('--bg'), bodyColor: cssVar('--bg'), footerColor: cssVar('--bg'), padding: 10, cornerRadius: 10, boxPadding: 4, usePointStyle: true };
+    const { buckets, g, visIds, colOf, vis } = X, idx = {}; buckets.forEach((b, i) => idx[b.key] = i);
+    const grid0 = {}; visIds.forEach(c => grid0[c] = new Array(buckets.length).fill(0));
+    vis.forEach(x => { const i = idx[bKey(x.date, g)]; if (i != null && grid0[x.cat]) grid0[x.cat][i] += x.amount; });
+    const share = AN.chart === 'share', line = AN.chart === 'line';
+    const colTot = buckets.map((_, i) => visIds.reduce((a, c) => a + grid0[c][i], 0));
+    const ds = visIds.map(c => ({ label: `${anCat(c).icon} ${anCat(c).name}`, cat: c,
+      data: grid0[c].map((v, i) => share ? (colTot[i] ? r2(v / colTot[i] * 100) : 0) : r2(v)),
+      backgroundColor: colOf[c], borderColor: line ? colOf[c] : surface, borderWidth: line ? 2 : { top: 1 },
+      borderRadius: line ? 0 : 3, borderSkipped: 'bottom', maxBarThickness: 34, pointRadius: line && buckets.length < 25 ? 2.5 : 0, pointHoverRadius: 5, tension: .35, fill: false }));
+    const drill = (bi, c) => { const b = buckets[bi]; if (!b) return; anDrill(c ? 'cat' : 'all', c || '', b.from, b.to); };
+    const el = $('#chAnCat');
+    if (el) charts.push(new Chart(el, { type: line ? 'line' : 'bar', data: { labels: buckets.map(b => b.label), datasets: ds },
+      options: { maintainAspectRatio: false, animation: { duration: 500, easing: 'easeOutQuart' }, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { ...tip, itemSort: (a, b) => b.parsed.y - a.parsed.y, filter: i => i.parsed.y > 0.004,
+          callbacks: { title: it => { const b = buckets[it[0].dataIndex]; return b.from === b.to ? longD(b.from) : perLabel(b.from, b.to); }, label: c => ` ${c.dataset.label}: ${share ? c.parsed.y.toFixed(0) + '%' : fmt(c.parsed.y)}`, footer: it => share ? '' : 'Total: ' + fmt(colTot[it[0].dataIndex]) } } },
+        scales: { x: { stacked: !line, grid: { display: false }, border: { display: false }, ticks: { maxRotation: 0, autoSkipPadding: 10 } },
+          y: { stacked: !line, max: share ? 100 : undefined, grid: { color: grid }, border: { display: false }, ticks: { maxTicksLimit: 5, callback: v => share ? v + '%' : fmt0(v) } } },
+        onClick: (e, els, ch) => { const hit = ch.getElementsAtEventForMode(e, 'nearest', { intersect: true }, false)[0]; if (hit) return drill(hit.index, ch.data.datasets[hit.datasetIndex].cat); const any = ch.getElementsAtEventForMode(e, 'index', { intersect: false }, false)[0]; if (any) drill(any.index); },
+        onHover: (e, els) => { e.native && (e.native.target.style.cursor = els.length ? 'pointer' : 'default'); } } }));
+    const who = $('#chAnWho');
+    if (who) {
+      const ms = members(X.s), sh = vis.filter(x => x.src === 's');
+      const wds = ms.map(m => { const arr = new Array(buckets.length).fill(0); sh.forEach(x => { if (x.paidBy !== m.id) return; const i = idx[bKey(x.date, g)]; if (i != null) arr[i] += x.amount; }); return { label: m.name, mid: m.id, data: arr.map(r2), backgroundColor: cssVar(m.color || '--s1'), borderRadius: 3, maxBarThickness: 18 }; });
+      charts.push(new Chart(who, { type: 'bar', data: { labels: buckets.map(b => b.label), datasets: wds },
+        options: { maintainAspectRatio: false, animation: { duration: 500, easing: 'easeOutQuart' }, interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { display: false }, tooltip: { ...tip, callbacks: { title: it => { const b = buckets[it[0].dataIndex]; return perLabel(b.from, b.to); }, label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y)}` } } },
+          scales: { x: { grid: { display: false }, border: { display: false }, ticks: { maxRotation: 0, autoSkipPadding: 10 } }, y: { grid: { color: grid }, border: { display: false }, ticks: { maxTicksLimit: 4, callback: v => fmt0(v) } } },
+          onClick: (e, els, ch) => { const hit = ch.getElementsAtEventForMode(e, 'nearest', { intersect: true }, false)[0]; if (hit) { const b = buckets[hit.index]; anDrill('who', ch.data.datasets[hit.datasetIndex].mid, b.from, b.to); } } } }));
+    }
+    const pl = $('.an-bar .an-scroll'), on = pl && pl.querySelector('.chip.on');
+    if (on && (on.offsetLeft + on.offsetWidth > pl.scrollLeft + pl.clientWidth - 24 || on.offsetLeft < pl.scrollLeft)) pl.scrollLeft = on.offsetLeft - 60;
+    const hw = $('#hmWrap');
+    if (hw) {
+      const cur = !AN.year || AN.year === today().slice(0, 4);
+      hw.scrollLeft = AN.hmLeft != null ? AN.hmLeft : cur ? hw.scrollWidth : 0;
+      hw.addEventListener('scroll', () => { AN.hmLeft = hw.scrollLeft; }, { passive: true });
+    }
+  }
+
+  // the expenses behind a bar / row / day, in a sheet
+  function anDrill(kind, v, a, b) {
+    const X = AN._; if (!X) return;
+    const off = new Set(AN.off); let list, title, sub = '', act = null;
+    const from = a || X.from, to = b || X.to;
+    if (kind === 'cmp') {
+      const [aF, aT, bF, bT] = anCmpRange(X.all);
+      const seen = new Set(); // periods can overlap (e.g. Year 2026 vs Dec 2026): list each expense once
+      list = [...inR(X.all, aF, aT), ...inR(X.all, bF, bT)].filter(x => x.cat === v && !seen.has(x) && seen.add(x));
+      title = `${anCat(v).icon} ${anCat(v).name}`; sub = `${perLabel(aF, aT)} and ${perLabel(bF, bT)}`;
+    } else if (kind === 'day') {
+      list = X.all.filter(x => x.date === v && !off.has(x.cat)); title = longD(v);
+    } else {
+      list = inR(X.all, from, to).filter(x => !off.has(x.cat));
+      if (kind === 'cat') { list = list.filter(x => x.cat === v); title = `${anCat(v).icon} ${anCat(v).name}`; act = { cat: v }; }
+      else if (kind === 'shop') { list = list.filter(x => x.merchant.toLowerCase() === v); title = list[0] ? list[0].merchant : v; act = { q: list[0] ? list[0].merchant : v }; }
+      else if (kind === 'who') { list = list.filter(x => x.src === 's' && x.paidBy === v); title = `${mem(X.s, v).name} paid`; act = { mem: v }; }
+      else title = 'All categories';
+      sub = perLabel(from, to);
+      if (act) { act.from = from; act.to = to; }
+    }
+    list.sort(txOrder);
+    const tot = sum(list, 'amount'), byDay = {};
+    list.slice(0, 400).forEach(x => (byDay[x.date] = byDay[x.date] || []).push(x));
+    const oneMonth = act && act.from.slice(8) === '01' && act.from.slice(0, 7) === act.to.slice(0, 7) && (act.to === mLast(act.to.slice(0, 7)) || act.to >= today());
+    const canAct = act && AN.src === 'shared' && oneMonth && list.length;
+    AN.dd = act;
+    openModal(`<div class="modal-h"><div><h2>${esc(title)}</h2><div class="muted small">${esc(sub)}</div></div><button class="btn icon" data-act="close" aria-label="Close">${icon('x')}</button></div>
+      <div class="dd-sum"><b class="num">${fmt(tot)}</b><span class="muted">${list.length} expense${list.length === 1 ? '' : 's'}${list.length ? ' · avg ' + fmt(tot / list.length) : ''}</span></div>
+      <div class="dd-list">${Object.entries(byDay).map(([d, xs]) => `<div class="tx-day">${dayLabel(d)}</div>${xs.map(x => { const c = anCat(x.cat); return `<div class="dd-row"><span class="ic">${c.icon}</span><span class="dd-b"><span class="t">${esc(x.merchant || c.name)}</span>
+          <span class="m">${esc(c.name)}${x.src === 'p' ? ' · 🔒 Mine' : ''}${x.src === 'm' && Math.abs(x.full - x.amount) > 0.004 ? ' · my share of ' + esc(fmt(x.full)) : ''}${x.src === 's' && members(X.s).length > 1 ? ' · ' + esc(mem(X.s, x.paidBy).name) : ''}</span></span><b class="num">${esc(fmt(x.amount))}</b></div>`; }).join('')}`).join('') || '<p class="muted">Nothing here.</p>'}
+        ${list.length > 400 ? '<p class="muted small">Showing the newest 400.</p>' : ''}</div>
+      <div class="row dd-act">${kind === 'cat' || kind === 'cmp' ? `<button class="btn sm" data-act="anFocus" data-c="${esc(v)}">Show only ${esc(anCat(v).name)}</button>` : ''}${canAct ? `<button class="btn sm primary" data-act="anToActivity">Open in Activity ${icon('arrow')}</button>` : ''}</div>`);
   }
 
   // ---------- modals ----------
@@ -1295,6 +1613,21 @@
     edit: el => openTx(space().tx[el.dataset.id]),
     toggleSplit: el => { if (tapTooSoon(el.dataset.id)) return; makePersonal(el.dataset.id); flashRow(el.dataset.id); },
     shareBack: el => { if (tapTooSoon(el.dataset.id)) return; shareBack(el.dataset.id); flashRow(el.dataset.id); },
+    anSrc: el => { AN.src = el.dataset.v; render(); },
+    anRange: el => { AN.range = el.dataset.v; AN.group = ''; AN.hmLeft = null; render(); },
+    anGroup: el => { AN.group = el.dataset.v; render(); },
+    anChart: el => { AN.chart = el.dataset.v; render(); },
+    anCat: el => { const c = el.dataset.c, o = new Set(AN.off); o.has(c) ? o.delete(c) : o.add(c); AN.off = [...o]; render(); },
+    anCatAll: () => { AN.off = []; render(); },
+    anCatsAll: () => { AN.catsAll = !AN.catsAll; render(); },
+    anCmp: el => { AN.cmp = el.dataset.v; render(); },
+    anCmpAll: () => { AN.cmpAll = !AN.cmpAll; render(); },
+    anShops: el => { AN.shops = el.dataset.v; render(); },
+    anShopsAll: () => { AN.shopsAll = !AN.shopsAll; render(); },
+    anDd: el => anDrill(el.dataset.k, el.dataset.v),
+    anDay: el => anDrill('day', el.dataset.d),
+    anFocus: el => { const c = el.dataset.c, ids = [...new Set([...Object.keys(sharedSpace()?.categories || {}), ...Object.keys(DB.spaces.personal?.categories || {}), 'other', ...(AN._ ? AN._.all.map(x => x.cat) : [])])]; AN.off = ids.filter(x => x !== c); closeModal(); render(); toast('Showing only ' + anCat(c).name); },
+    anToActivity: () => { const a = AN.dd; if (!a) return; const mk = a.from.slice(0, 7); UI.fCat = a.cat || ''; UI.q = a.q || ''; UI.fMem = a.mem || ''; UI.fMonth = a.from === mk + '-01' && a.to.slice(0, 7) === mk ? mk : 'all'; closeModal(); location.hash = '#/transactions'; },
     movedMode: el => { LOC.showMoved = el.dataset.v === '1'; persistLoc(); render(); },
     movedTap: () => toast('This one is in Mine now. Swipe left or tap 🔒 to bring it back'),
     hintClose: el => { LOC.hintDone = true; persistLoc(); const h = el.closest('.swipe-hint'); if (h) { h.classList.add('bye'); setTimeout(render, 260); } else render(); },
@@ -1486,6 +1819,10 @@
     if (t.id === 'fMonth') { UI.fMonth = t.value; render(); }
     if (t.id === 'fCat') { UI.fCat = t.value; render(); }
     if (t.id === 'fMem') { UI.fMem = t.value; render(); }
+    if (t.id === 'anFrom' || t.id === 'anTo') { if (t.value) { AN[t.id === 'anFrom' ? 'from' : 'to'] = t.value; AN.group = ''; render(); } }
+    if (t.id === 'anCmpA' || t.id === 'anCmpB') { AN[t.id === 'anCmpA' ? 'cmpA' : 'cmpB'] = t.value; render(); }
+    if (t.id === 'anSame') { AN.same = t.checked; render(); }
+    if (t.id === 'anYear') { AN.year = t.value; AN.hmLeft = null; render(); }
     if (t.id === 'fileIn' && t.files.length) handleFiles([...t.files]);
     if (t.id === 'tCur' && ED) { readTxForm(); ED.cur = t.value; ED.rate = ''; ED.rateManual = false; ED.rateSrc = ''; drawTx(); }
     if (t.id === 'tDate' && ED && isForeign(s, ED) && (ED.rateSrc || !ED.rateManual)) { ED.date = t.value || today(); ED.rateManual = false; fxFill(); }

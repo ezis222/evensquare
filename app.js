@@ -924,7 +924,7 @@
   // ---------- analytics ----------
   // One screen, many angles: Shared / Mine / Both, a time range, categories over time, compare periods,
   // year heatmap + weekdays, top shops + who paid. Tapping a bar, row or day opens the expenses behind it.
-  const AN = { src: 'shared', range: '12m', from: '', to: '', group: '', off: [], chart: 'stack', cmp: 'mom', cmpA: '', cmpB: '', same: true, year: '', hmLeft: null, shops: 'total', shopsAll: false, catsAll: false, cmpAll: false, dd: null, _: null };
+  const AN = { src: 'shared', range: '12m', from: '', to: '', group: '', sel: [], chart: 'stack', cmp: 'mom', cmpA: '', cmpB: '', same: true, year: '', hmLeft: null, shops: 'total', shopsAll: false, catsAll: false, cmpAll: false, dd: null, _: null };
   const AN_COL = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#6250d6', '#e34948', '#0e9bb0', '#9a7b4f', '#7d9b2c', '#b85cc9', '#5e7890', '#d4813a', '#3f9e8f', '#c9577a', '#8f8f3a'];
   const dayMs = 864e5;
   const dDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / dayMs); // b - a in days
@@ -933,6 +933,8 @@
   const shortD = (d, yr) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, yr ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
   const longD = d => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
   const pct = (a, b) => b ? (a - b) / Math.abs(b) * 100 : null;
+  // category picker: nothing picked = all categories; picked ones = only those
+  const anOff = () => { const s = new Set(AN.sel); return { has: c => s.size > 0 && !s.has(c) }; };
   const pctS = p => Math.abs(p) >= 1000 ? '>999%' : Math.abs(p).toFixed(0) + '%';
   const anCat = id => { const sh = sharedSpace(), p = DB.spaces.personal; return (sh && sh.categories[id]) || (p && p.categories[id]) || { name: 'Other', icon: '📦' }; };
   // a period as words: "Dec 2026", "2026", "1 – 3 Dec 2026"
@@ -1006,10 +1008,10 @@
   function vAnalytics(s) {
     const all = anItems(), multi = members(s).length > 1;
     const [from, to] = anRange(all), days = dDiff(from, to) + 1;
-    const g = anGroup(days), off = new Set(AN.off);
+    const g = anGroup(days), off = anOff();
     const inRange = inR(all, from, to);
     const totals = byCatSum(inRange), catIds = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
-    const offN = catIds.filter(c => off.has(c)).length; // hidden ones that exist in this range (AN.off can hold ids from other ranges/sources)
+    const picked = AN.sel.length > 0, selN = catIds.filter(c => AN.sel.includes(c)).length;
     const colOf = {}; catIds.forEach((c, i) => colOf[c] = AN_COL[i % AN_COL.length]);
     const vis = inRange.filter(x => !off.has(x.cat));
     const total = sum(vis, 'amount');
@@ -1046,7 +1048,7 @@
 
     // categories over time
     const groups = anGroups(days);
-    const chips = catIds.map(c => `<button class="an-chip ${off.has(c) ? 'off' : ''}" data-act="anCat" data-c="${esc(c)}" aria-pressed="${!off.has(c)}"><i style="background:${colOf[c]}"></i>${anCat(c).icon} ${esc(anCat(c).name)}</button>`).join('');
+    const chips = catIds.map(c => `<button class="an-chip ${picked ? (AN.sel.includes(c) ? 'on' : 'dim') : ''}" data-act="anCat" data-c="${esc(c)}" aria-pressed="${AN.sel.includes(c)}"><i style="background:${colOf[c]}"></i>${anCat(c).icon} ${esc(anCat(c).name)}</button>`).join('');
     const catList = visIds.slice(0, AN.catsAll ? 99 : 8), maxC = visTot[visIds[0]] || 1, months = Math.max(1, nMonths);
     const catRows = catList.map(c => `<button class="an-row" data-act="anDd" data-k="cat" data-v="${esc(c)}"><span class="an-n">${anCat(c).icon} ${esc(anCat(c).name)}</span>
         <span class="track"><span class="fill" style="width:${(visTot[c] / maxC * 100).toFixed(1)}%;background:${colOf[c]}"></span></span>
@@ -1055,7 +1057,7 @@
           <div class="seg sm" role="group" aria-label="Chart type">${[['stack', 'Stacked'], ['line', 'Lines'], ['share', '100%']].map(([v, l]) => `<button data-act="anChart" data-v="${v}" class="${AN.chart === v ? 'on' : ''}">${l}</button>`).join('')}</div>
           ${groups.length > 1 ? `<div class="seg sm" role="group" aria-label="Group by">${groups.map(([v, l]) => `<button data-act="anGroup" data-v="${v}" class="${g === v ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}</div></div>
         <div class="chart-box an-chart"><canvas id="chAnCat" aria-label="Spending per category over time"></canvas></div>
-        <div class="an-chips">${chips}${offN ? `<button class="an-chip reset" data-act="anCatAll">Show all</button>` : catIds.length > 3 ? `<span class="muted small an-hint">Tap a category to hide it. Tap a bar for its expenses.</span>` : ''}</div>
+        <div class="an-chips">${chips}${picked ? `<button class="an-chip reset" data-act="anCatAll">Show all</button>` : catIds.length > 1 ? `<span class="muted small an-hint">Tap categories to show only those. Tap a bar for its expenses.</span>` : ''}</div>
         <div class="an-rows">${catRows}</div>
         ${visIds.length > 8 ? `<button class="lnk an-more" data-act="anCatsAll">${AN.catsAll ? 'Show fewer' : `Show all ${visIds.length} categories`}</button>` : ''}</div>`;
 
@@ -1138,7 +1140,7 @@
     return `<div class="page-head an-head"><div><a class="an-back" href="#/dashboard">${icon('left')}<span>${esc(s.name)}</span></a><h1>Analytics</h1><div class="sub">${esc(perLabel(from, to))} · ${esc(srcNote)}</div></div></div>
       <div class="an-bar"><div class="an-scroll"><div class="an-pills">${srcSeg}<span class="an-sep"></span>${R.map(([v, l]) => `<button class="chip ${AN.range === v ? 'on' : ''}" data-act="anRange" data-v="${v}">${l}</button>`).join('')}</div></div>
         ${AN.range === 'custom' ? `<div class="row an-pick"><input class="input" type="date" id="anFrom" value="${esc(from)}" aria-label="From"><span class="muted">to</span><input class="input" type="date" id="anTo" value="${esc(to)}" aria-label="To"></div>` : ''}
-        ${offN ? `<div class="an-focus">Showing ${catIds.length - offN} of ${catIds.length} categories <button class="lnk" data-act="anCatAll">Show all</button></div>` : ''}</div>
+        ${picked ? `<div class="an-focus">Showing ${selN} of ${catIds.length} categor${catIds.length === 1 ? 'y' : 'ies'}${selN <= 3 ? ': ' + esc(AN.sel.filter(c => catIds.includes(c)).map(c => anCat(c).name).join(', ')) : ''} <button class="lnk" data-act="anCatAll">Show all</button></div>` : ''}</div>
       ${inRange.length ? `${kpis}
       ${ins.length ? `<div class="card an-ins">${ins.map(([k, t]) => `<div class="an-i ${k}"><span class="an-ii">${{ up: '↗', down: '↘', shop: '🛍', day: '📅' }[k]}</span><span>${t}</span></div>`).join('')}</div>` : ''}
       ${secCats}
@@ -1194,7 +1196,7 @@
   // the expenses behind a bar / row / day, in a sheet
   function anDrill(kind, v, a, b) {
     const X = AN._; if (!X) return;
-    const off = new Set(AN.off); let list, title, sub = '', act = null;
+    const off = anOff(); let list, title, sub = '', act = null;
     const from = a || X.from, to = b || X.to;
     if (kind === 'cmp') {
       const [aF, aT, bF, bT] = anCmpRange(X.all);
@@ -1617,8 +1619,8 @@
     anRange: el => { AN.range = el.dataset.v; AN.group = ''; AN.hmLeft = null; render(); },
     anGroup: el => { AN.group = el.dataset.v; render(); },
     anChart: el => { AN.chart = el.dataset.v; render(); },
-    anCat: el => { const c = el.dataset.c, o = new Set(AN.off); o.has(c) ? o.delete(c) : o.add(c); AN.off = [...o]; render(); },
-    anCatAll: () => { AN.off = []; render(); },
+    anCat: el => { const c = el.dataset.c, o = new Set(AN.sel); o.has(c) ? o.delete(c) : o.add(c); AN.sel = [...o]; render(); },
+    anCatAll: () => { AN.sel = []; render(); },
     anCatsAll: () => { AN.catsAll = !AN.catsAll; render(); },
     anCmp: el => { AN.cmp = el.dataset.v; render(); },
     anCmpAll: () => { AN.cmpAll = !AN.cmpAll; render(); },
@@ -1626,7 +1628,7 @@
     anShopsAll: () => { AN.shopsAll = !AN.shopsAll; render(); },
     anDd: el => anDrill(el.dataset.k, el.dataset.v),
     anDay: el => anDrill('day', el.dataset.d),
-    anFocus: el => { const c = el.dataset.c, ids = [...new Set([...Object.keys(sharedSpace()?.categories || {}), ...Object.keys(DB.spaces.personal?.categories || {}), 'other', ...(AN._ ? AN._.all.map(x => x.cat) : [])])]; AN.off = ids.filter(x => x !== c); closeModal(); render(); toast('Showing only ' + anCat(c).name); },
+    anFocus: el => { const c = el.dataset.c; AN.sel = [c]; closeModal(); render(); toast('Showing only ' + anCat(c).name); },
     anToActivity: () => { const a = AN.dd; if (!a) return; const mk = a.from.slice(0, 7); UI.fCat = a.cat || ''; UI.q = a.q || ''; UI.fMem = a.mem || ''; UI.fMonth = a.from === mk + '-01' && a.to.slice(0, 7) === mk ? mk : 'all'; closeModal(); location.hash = '#/transactions'; },
     movedMode: el => { LOC.showMoved = el.dataset.v === '1'; persistLoc(); render(); },
     movedTap: () => toast('This one is in Mine now. Swipe left or tap 🔒 to bring it back'),

@@ -446,7 +446,10 @@ main.enter .swipe-hint { animation: rowIn .5s var(--ease-out) both; }
 .an-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; cursor: pointer; color: var(--ink);
   transition: opacity .2s var(--ease), background .2s var(--ease), transform .35s var(--spring); }
 .an-chip i { width: 9px; height: 9px; border-radius: 50%; flex: none; transition: transform .3s var(--spring); }
-.an-chip.off { opacity: .45; background: transparent; text-decoration: line-through; } .an-chip.off i { transform: scale(.5); }
+.an-chip.dim { opacity: .5; background: transparent; } .an-chip.dim i { transform: scale(.6); filter: grayscale(.6); }
+.an-chip.on { border-color: color-mix(in srgb, var(--ink) 35%, transparent); background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 10px -6px rgba(0,0,0,.2); font-weight: 500; }
+.an-chip.on i { transform: scale(1.15); }
+.an-chip.dim:hover { opacity: .85; }
 .an-chip:active { transform: scale(.94); }
 .an-chip.reset { border-style: dashed; color: var(--accent-2); }
 .an-hint { margin-left: 4px; }

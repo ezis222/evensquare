@@ -567,7 +567,7 @@
         </div>
       </div>` : ''}
       <div class="grid g-3-2">
-        <div class="card"><div class="card-h"><h3>Month by month</h3></div>${monthTable(s)}</div>
+        <div class="card"><div class="card-h"><h3>Month by month</h3>${new Set(txs(s).map(t => t.date.slice(0, 7))).size > 12 ? `<button class="btn sm" data-act="monthsAll">${UI.monthsAll ? 'Less' : 'All'}</button>` : ''}</div>${monthTable(s)}</div>
         <div class="card"><div class="card-h"><h3>Recent</h3><a class="btn sm" href="#/transactions">All</a></div>${hintOn(s) && all.length ? swipeHint() : ''}<div class="tx-list">${withMoved(s, all).slice(0, 10).map(t => txRow(s, t)).join('') || emptyState('✨', 'Nothing yet — add your first expense.', true)}</div></div>
       </div>`;
   }
@@ -617,8 +617,9 @@
 
   function monthTable(s) {
     const all = txs(s), ms = members(s), multi = ms.length > 1;
-    const months = [...new Set(all.map(t => t.date.slice(0, 7)))].sort().reverse().slice(0, 12);
-    if (!months.length) return '<p class="muted">No data yet.</p>';
+    const allMonths = [...new Set(all.map(t => t.date.slice(0, 7)))].sort().reverse();
+    if (!allMonths.length) return '<p class="muted">No data yet.</p>';
+    const months = UI.monthsAll ? allMonths : allMonths.slice(0, 12);
     const rows = months.map(mk => {
       const list = all.filter(t => t.date.startsWith(mk));
       const exp = list.filter(t => t.kind === 'expense');
@@ -1626,6 +1627,7 @@
     anCmpAll: () => { AN.cmpAll = !AN.cmpAll; render(); },
     anShops: el => { AN.shops = el.dataset.v; render(); },
     anShopsAll: () => { AN.shopsAll = !AN.shopsAll; render(); },
+    monthsAll: () => { UI.monthsAll = !UI.monthsAll; render(); },
     anDd: el => anDrill(el.dataset.k, el.dataset.v),
     anDay: el => anDrill('day', el.dataset.d),
     anFocus: el => { const c = el.dataset.c; AN.sel = [c]; closeModal(); render(); toast('Showing only ' + anCat(c).name); },

@@ -492,6 +492,32 @@ main.enter .an-sec .fill { animation: grow .8s var(--ease-out) both .15s; }
 .an-sb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .an-sb .track { height: 5px; } .an-shop .fill { background: var(--gold-2); }
 .an-wrow { grid-template-columns: 22px minmax(0, 90px) 1fr auto; }
+/* year by year */
+.an-years .yr { border-top: 1px solid var(--line); padding: 6px 0; }
+.an-years .yr:first-of-type { border-top: 0; }
+.yr-h { display: grid; grid-template-columns: 16px minmax(0, 64px) 1fr auto; align-items: center; gap: 10px; width: calc(100% + 12px); margin: 0 -6px; padding: 8px 6px; border: 0; background: none; border-radius: 12px; cursor: pointer; text-align: left; color: inherit; font-size: 15px;
+  transition: background .2s var(--ease), transform .3s var(--spring); }
+.yr-h:hover { background: var(--surface-2); } .yr-h:active { transform: scale(.985); }
+.yr-chev { display: grid; place-items: center; color: var(--muted); transition: transform .35s var(--spring); }
+.yr-chev svg { width: 14px; height: 14px; }
+.yr.open .yr-chev { transform: rotate(90deg); color: var(--ink); }
+.yr.anim:not(.open) .yr-chev { animation: chevBack .35s var(--spring); }
+@keyframes chevBack { from { transform: rotate(90deg); } }
+.yr.anim.open .yr-chev { animation: chevOpen .35s var(--spring); }
+@keyframes chevOpen { from { transform: rotate(0); } }
+.yr-y { font-weight: 600; letter-spacing: -.01em; line-height: 1.2; }
+.yr-y small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.yr-h .an-v { font-size: 15px; }
+.yr-h .an-v .bad { color: var(--bad); } .yr-h .an-v .good { color: var(--good); }
+.yr-h .track { height: 10px; }
+.yr-who { display: flex; flex-direction: column; padding-left: 26px; }
+.yr-who .an-wrow { padding-top: 5px; padding-bottom: 5px; font-size: 13.5px; }
+.yr-body { padding: 8px 0 6px 26px; }
+.yr-body.anim { animation: yrIn .4s var(--ease-out) both; transform-origin: top; }
+@keyframes yrIn { from { opacity: 0; transform: translateY(-6px); } }
+.yr-body .an-row { padding-top: 6px; padding-bottom: 6px; }
+.yr-body .an-v small { white-space: normal; max-width: 170px; margin-left: auto; }
+.yr-body .nw { white-space: nowrap; }
 /* heatmap */
 .hm-wrap { --hm: 13px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
 .hm-in { width: max-content; }
@@ -536,6 +562,8 @@ main.enter .an-wdb span { animation: growY .8s var(--ease-out) both .2s; }
 @media (max-width: 760px) {
   .an-bar { margin: -6px -16px 14px; padding: 8px 16px; }
   .an-row { grid-template-columns: minmax(0, 120px) 1fr auto; }
+  .yr-who, .yr-body { padding-left: 0; }
+  .yr-body .an-row { grid-template-columns: minmax(0, 64px) 1fr auto; }
   .an-crow { grid-template-columns: minmax(0, 1fr) auto 58px; grid-template-areas: "n v c" "b b b"; row-gap: 6px; column-gap: 10px; }
   .an-crow .an-n { grid-area: n; } .an-crow .an-v { grid-area: v; } .an-crow .an-chg { grid-area: c; } .an-crow .an-bars { grid-area: b; }
   .an-chart { height: 240px; }

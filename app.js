@@ -925,7 +925,7 @@
   // ---------- analytics ----------
   // One screen, many angles: Shared / Mine / Both, a time range, categories over time, compare periods,
   // year heatmap + weekdays, top shops + who paid. Tapping a bar, row or day opens the expenses behind it.
-  const AN = { src: 'shared', range: '12m', from: '', to: '', group: '', sel: [], chart: 'stack', cmp: 'mom', cmpA: '', cmpB: '', same: true, year: '', hmLeft: null, shops: 'total', shopsAll: false, catsAll: false, cmpAll: false, dd: null, _: null };
+  const AN = { src: 'shared', range: '12m', from: '', to: '', group: '', sel: [], chart: 'stack', cmp: 'mom', cmpA: '', cmpB: '', same: true, year: '', hmLeft: null, shops: 'total', shopsAll: false, catsAll: false, cmpAll: false, yrOpen: '', yrView: 'm', yrAnim: '', dd: null, _: null };
   const AN_COL = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#6250d6', '#e34948', '#0e9bb0', '#9a7b4f', '#7d9b2c', '#b85cc9', '#5e7890', '#d4813a', '#3f9e8f', '#c9577a', '#8f8f3a'];
   const dayMs = 864e5;
   const dDiff = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / dayMs); // b - a in days
@@ -1005,6 +1005,62 @@
   }
   const anPeriods = items => { const ms = [...new Set([thisMonth(), shiftMonth(thisMonth(), -1), ...items.map(x => x.date.slice(0, 7))])].sort().reverse(); return [...new Set(ms.map(m => m.slice(0, 4)))].flatMap(y => [y, ...ms.filter(m => m.startsWith(y))]); };
   const inR = (list, a, b) => list.filter(x => x.date >= a && x.date <= b);
+
+  // Year by year: every year (whatever range is picked), who paid, tap → months / categories
+  function anYears(s, all, off, colOf, multi) {
+    const list = all.filter(x => !off.has(x.cat));
+    if (!list.length) return '';
+    const t = today(), cy = t.slice(0, 4), firstD = all.reduce((m, x) => x.date < m ? x.date : m, t);
+    const years = [...new Set(list.map(x => x.date.slice(0, 4)))].sort().reverse();
+    const byY = {}; list.forEach(x => (byY[x.date.slice(0, 4)] = byY[x.date.slice(0, 4)] || []).push(x));
+    const showWho = multi && AN.src !== 'mine', ms = members(s).slice();
+    list.forEach(x => { if (x.src === 's' && x.paidBy && !ms.some(m => m.id === x.paidBy)) ms.push(mem(s, x.paidBy)); }); // removed people who paid
+    const shareOf = (x, id) => { const tx = s.tx[x.id]; return tx ? shares(s, tx)[id] || 0 : 0; };
+    const who = xs => { const sh = xs.filter(x => x.src === 's'); return ms.map(m => ({ m, paid: sum(sh.filter(x => x.paidBy === m.id), 'amount'), share: sum(sh, x => shareOf(x, m.id)) })); };
+    const tots = {}; years.forEach(y => tots[y] = sum(byY[y], 'amount'));
+    const maxY = Math.max(1, ...Object.values(tots));
+    const anim = AN.yrAnim; AN.yrAnim = '';
+    const block = y => {
+      const xs = byY[y], tot = tots[y], open = AN.yrOpen === y, partial = y === cy;
+      // vs the year before: same days so far for this year, whole year otherwise; only when that year has data from January
+      let d = null;
+      if (y <= cy && firstD <= `${+y - 1}-01-31`) {
+        const prevTo = partial ? `${+y - 1}-${t.slice(5) === '02-29' ? '02-28' : t.slice(5)}` : `${+y - 1}-12-31`;
+        const prev = sum(inR(list, `${+y - 1}-01-01`, prevTo), 'amount');
+        d = prev ? pct(partial ? sum(inR(xs, y + '-01-01', t), 'amount') : tot, prev) : null;
+      }
+      const lastM = xs.reduce((m, x) => x.date.slice(0, 7) > m ? x.date.slice(0, 7) : m, ''), m0 = firstD.slice(0, 4) === y ? firstD.slice(0, 7) : y + '-01', m1 = partial ? (lastM > thisMonth() ? lastM : thisMonth()) : y + '-12';
+      const nM = Math.max(1, (+m1.slice(5) - +m0.slice(5)) + 1);
+      const sub = [d != null && Math.abs(d) >= 0.5 ? `<span class="${d > 0 ? 'bad' : 'good'}">${d > 0 ? '▲' : '▼'} ${pctS(d)}</span>` : '', fmt0(tot / nM) + '/mo'].filter(Boolean).join(' · ');
+      const whoRows = showWho ? `<div class="yr-who">${who(xs).map(r => `<button class="an-wrow" data-act="anDd" data-k="who" data-v="${esc(r.m.id)}" data-a="${y}-01-01" data-b="${y}-12-31">${avatar(r.m, 1)}<span class="an-n">${esc(r.m.name)}</span>
+          <span class="an-bars"><span class="fill" style="width:${(r.paid / maxY * 100).toFixed(1)}%;background:${mColor(r.m)}"></span><span class="fill b" style="width:${(r.share / maxY * 100).toFixed(1)}%"></span></span>
+          <span class="an-v num">${fmt0(r.paid)}<small>share ${fmt0(r.share)}</small></span></button>`).join('')}</div>` : '';
+      let body = '';
+      if (open) {
+        let rows;
+        if (AN.yrView === 'c') {
+          const ct = byCatSum(xs), ids = Object.keys(ct).sort((a, b) => ct[b] - ct[a]), mx = ct[ids[0]] || 1;
+          rows = ids.map((c, i) => `<button class="an-row" data-act="anDd" data-k="cat" data-v="${esc(c)}" data-a="${y}-01-01" data-b="${y}-12-31"><span class="an-n">${anCat(c).icon} ${esc(anCat(c).name)}</span>
+            <span class="track"><span class="fill" style="width:${(ct[c] / mx * 100).toFixed(1)}%;background:${colOf[c] || AN_COL[i % AN_COL.length]}"></span></span>
+            <span class="an-v num">${fmt0(ct[c])}<small>${Math.round(ct[c] / (tot || 1) * 100)}% · ${fmt0(ct[c] / nM)}/mo</small></span></button>`).join('');
+        } else {
+          const mks = []; for (let mk = m0; mk <= m1; mk = shiftMonth(mk, 1)) mks.push(mk);
+          const mt = {}; mks.forEach(mk => mt[mk] = xs.filter(x => x.date.startsWith(mk)));
+          const mx = Math.max(1, ...mks.map(mk => sum(mt[mk], 'amount')));
+          rows = mks.map(mk => { const v = sum(mt[mk], 'amount'); const w = showWho ? who(mt[mk]).filter(r => r.paid > 0.004).map(r => `<span class="nw">${esc(r.m.name)} ${Math.round(r.paid).toLocaleString()}</span>`).join(' · ') : '';
+            return `<button class="an-row" data-act="anDd" data-k="per" data-a="${mk}-01" data-b="${mLast(mk)}"><span class="an-n">${monthLabel(mk, true)}</span>
+            <span class="track">${v ? `<span class="fill" style="width:${(v / mx * 100).toFixed(1)}%"></span>` : ''}</span>
+            <span class="an-v num">${v ? fmt0(v) : '<span class="muted">—</span>'}${w ? `<small>${w}</small>` : ''}</span></button>`; }).join('');
+        }
+        body = `<div class="yr-body${anim === y ? ' anim' : ''}"><div class="seg sm" role="group" aria-label="Show ${y} by">${[['m', 'Months'], ['c', 'Categories']].map(([v, l]) => `<button data-act="anYrView" data-v="${v}" class="${AN.yrView === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+          <div class="an-rows">${rows}</div></div>`;
+      }
+      return `<div class="yr${open ? ' open' : ''}${anim === y ? ' anim' : ''}"><button class="yr-h" data-act="anYr" data-y="${y}" aria-expanded="${open}"><span class="yr-chev">${icon('right')}</span><span class="yr-y">${y}${partial ? '<small>so far</small>' : ''}</span>
+          <span class="track"><span class="fill" style="width:${(tot / maxY * 100).toFixed(1)}%"></span></span>
+          <span class="an-v num">${fmt0(tot)}<small>${sub}</small></span></button>${whoRows}${body}</div>`;
+    };
+    return `<div class="card an-sec an-years"><div class="card-h"><h3>Year by year</h3>${showWho ? `<span class="muted small">${AN.src === 'both' ? 'people: shared only · ' : ''}bar = paid · grey = share</span>` : ''}</div>${years.map(block).join('')}</div>`;
+  }
 
   function vAnalytics(s) {
     const all = anItems(), multi = members(s).length > 1;
@@ -1125,6 +1181,7 @@
         <div class="an-shops">${shown.map((o, i) => `<button class="an-shop" data-act="anDd" data-k="shop" data-v="${esc(o.k)}"><span class="an-rk num">${i + 1}</span><span class="an-sb"><span class="an-n">${esc(o.name)}</span><span class="track"><span class="fill" style="width:${(metric(o) / maxS * 100).toFixed(1)}%"></span></span></span>
             <span class="an-v num">${AN.shops === 'n' ? o.n + '×' : fmt0(AN.shops === 'avg' ? o.avg : o.total)}<small>${AN.shops === 'n' ? fmt0(o.total) : o.n + '× · avg ' + fmt0(o.avg)}</small></span></button>`).join('') || '<p class="muted small">No shop names in this range.</p>'}</div>
         ${shopList.length > 10 ? `<button class="lnk an-more" data-act="anShopsAll">${AN.shopsAll ? 'Show fewer' : `Show all ${shopList.length} shops`}</button>` : ''}</div>`;
+    const secYears = all.length ? anYears(s, all, off, colOf, multi) : '';
     let secWho = '';
     if (multi && AN.src !== 'mine') {
       const shared = vis.filter(x => x.src === 's'), ms = members(s);
@@ -1143,11 +1200,12 @@
         ${AN.range === 'custom' ? `<div class="row an-pick"><input class="input" type="date" id="anFrom" value="${esc(from)}" aria-label="From"><span class="muted">to</span><input class="input" type="date" id="anTo" value="${esc(to)}" aria-label="To"></div>` : ''}
         ${picked ? `<div class="an-focus">Showing ${selN} of ${catIds.length} categor${catIds.length === 1 ? 'y' : 'ies'}${selN <= 3 ? ': ' + esc(AN.sel.filter(c => catIds.includes(c)).map(c => anCat(c).name).join(', ')) : ''} <button class="lnk" data-act="anCatAll">Show all</button></div>` : ''}</div>
       ${inRange.length ? `${kpis}
+      ${secYears}
       ${ins.length ? `<div class="card an-ins">${ins.map(([k, t]) => `<div class="an-i ${k}"><span class="an-ii">${{ up: '↗', down: '↘', shop: '🛍', day: '📅' }[k]}</span><span>${t}</span></div>`).join('')}</div>` : ''}
       ${secCats}
       <div class="grid g-2 an-two">${secCmp}${secShops}</div>
       ${secHeat}
-      ${secWho}` : `<div class="card">${emptyState('📊', all.length ? 'Nothing in this range. Try a longer one.' : 'No expenses yet. Add or import some to see analytics.', false)}</div>`}`;
+      ${secWho}` : `${secYears}<div class="card">${emptyState('📊', all.length ? 'Nothing in this range. Try a longer one.' : 'No expenses yet. Add or import some to see analytics.', false)}</div>`}`;
   }
 
   function anDraw() {
@@ -1211,8 +1269,9 @@
       if (kind === 'cat') { list = list.filter(x => x.cat === v); title = `${anCat(v).icon} ${anCat(v).name}`; act = { cat: v }; }
       else if (kind === 'shop') { list = list.filter(x => x.merchant.toLowerCase() === v); title = list[0] ? list[0].merchant : v; act = { q: list[0] ? list[0].merchant : v }; }
       else if (kind === 'who') { list = list.filter(x => x.src === 's' && x.paidBy === v); title = `${mem(X.s, v).name} paid`; act = { mem: v }; }
+      else if (kind === 'per') { title = perLabel(from, to); if (!AN.sel.length) act = {}; }
       else title = 'All categories';
-      sub = perLabel(from, to);
+      sub = kind === 'per' ? (AN.sel.length ? 'Picked categories' : '') : perLabel(from, to);
       if (act) { act.from = from; act.to = to; }
     }
     list.sort(txOrder);
@@ -1628,7 +1687,9 @@
     anShops: el => { AN.shops = el.dataset.v; render(); },
     anShopsAll: () => { AN.shopsAll = !AN.shopsAll; render(); },
     monthsAll: () => { UI.monthsAll = !UI.monthsAll; render(); },
-    anDd: el => anDrill(el.dataset.k, el.dataset.v),
+    anDd: el => anDrill(el.dataset.k, el.dataset.v, el.dataset.a, el.dataset.b),
+    anYr: el => { const y = el.dataset.y; AN.yrOpen = AN.yrOpen === y ? '' : y; AN.yrAnim = AN.yrOpen; render(); },
+    anYrView: el => { AN.yrView = el.dataset.v; render(); },
     anDay: el => anDrill('day', el.dataset.d),
     anFocus: el => { const c = el.dataset.c; AN.sel = [c]; closeModal(); render(); toast('Showing only ' + anCat(c).name); },
     anToActivity: () => { const a = AN.dd; if (!a) return; const mk = a.from.slice(0, 7); UI.fCat = a.cat || ''; UI.q = a.q || ''; UI.fMem = a.mem || ''; UI.fMonth = a.from === mk + '-01' && a.to.slice(0, 7) === mk ? mk : 'all'; closeModal(); location.hash = '#/transactions'; },

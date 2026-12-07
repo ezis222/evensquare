@@ -296,6 +296,7 @@
       new P.PickerBuilder()
         .addView(view)
         .setOAuthToken(token).setDeveloperKey(CFG.googleApiKey).setAppId(String(CFG.googleAppId))
+        .setOrigin(location.origin) // say the origin outright: the installed iPhone app may not send it
         .setTitle(fileId ? 'Select the shared space, then Select' : 'Choose a shared EvenSquare space')
         .setCallback(d => {
           if (d[P.Response.ACTION] === P.Action.PICKED) resolve(d[P.Response.DOCUMENTS][0][P.Document.ID]);

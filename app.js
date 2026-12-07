@@ -67,7 +67,7 @@
     ['travel', 'Travel', '✈️'], ['subscriptions', 'Subscriptions', '🔁'], ['kids', 'Kids & family', '🧸'], ['pets', 'Pets', '🐾'],
     ['gifts', 'Gifts', '🎁'], ['taxes', 'Taxes & fees', '🧾'], ['cash', 'Cash', '💵'], ['other', 'Other', '📦'], ['income', 'Income', '💰'],
   ];
-  const COLS = ['members', 'categories', 'rules', 'tx', 'recurring'];
+  const COLS = ['members', 'categories', 'rules', 'tx', 'recurring', 'asks']; // asks: "?" questions, own records so asking never rewrites the expense
 
   // ---------- store ----------
   const STORE = 'evensquare.v1', LOCAL = 'evensquare.local';
@@ -181,12 +181,14 @@
     const category = foldCat(p, t.category);
     p.tx[id] = { ...t, category, sharedCategory: category !== t.category ? t.category : undefined, paidBy: 'me', toMember: null, split: { mode: 'personal', members: ['me'], parts: {} }, fromSpace: sh.id, updatedAt: now };
     sh.tx[id] = { id, deleted: true, updatedAt: now };
+    if (sh.asks && sh.asks[id] && !sh.asks[id].deleted) sh.asks[id] = { id, deleted: true, updatedAt: now };
   }
   function moveToShared(p, id) {
     const t = p.tx[id], sh = (DB.spaces[t.fromSpace] && !DB.spaces[t.fromSpace].personal) ? DB.spaces[t.fromSpace] : sharedSpace();
     if (!sh) return false;
     const now = Date.now(), { fromSpace, sharedCategory, ...rest } = t;
     // back in shared it gets its original category again (My spending may have folded it)
+    if (sh.asks && sh.asks[id] && !sh.asks[id].deleted) sh.asks[id] = { id, deleted: true, updatedAt: now }; // no old question when it comes back
     sh.tx[id] = { ...rest, category: sharedCategory && cat(sh, sharedCategory).id ? sharedCategory : rest.category, paidBy: meId(sh), split: { mode: 'equal', members: members(sh).map(m => m.id), parts: {} }, updatedAt: now };
     p.tx[id] = { id, deleted: true, updatedAt: now };
     return true;
@@ -197,15 +199,58 @@
   function makePersonal(id) {
     const sh = sharedSpace(), t = sh && sh.tx[id];
     if (!t || t.deleted) return;
-    const orig = { ...t }, shId = sh.id;
+    const orig = { ...t }, shId = sh.id, origAsk = sh.asks && sh.asks[id] && !sh.asks[id].deleted ? { ...sh.asks[id] } : null;
     LOC.moves = (LOC.moves || 0) + 1; persistLoc();
     moveToPersonal(sh, id); const movedAt = personal().tx[id].updatedAt; saved();
     toast('Moved to My spending 🔒', () => {
       const s2 = DB.spaces[shId], p = personal(), now = Date.now(); if (!s2) return;
       if (p && p.tx[id] && p.tx[id].updatedAt !== movedAt) { toast('It was changed since, so it stays in My spending'); return; }
       s2.tx[id] = { ...orig, updatedAt: now }; if (p) p.tx[id] = { id, deleted: true, updatedAt: now };
+      if (origAsk && s2.asks?.[id]?.deleted && s2.asks[id].updatedAt === movedAt) s2.asks[id] = { ...origAsk, updatedAt: now };
       saved(); toast('Back in shared');
     });
+  }
+  // "?" on a shared item someone else paid: the payer sees it on the Shared page and answers Shared ✓ or Mine 🔒.
+  // Questions live in s.asks (key = expense id), so asking never rewrites the expense itself (no stale-copy overwrites).
+  const openAsk = (s, t) => { const a = s.asks && s.asks[t.id]; return a && !a.deleted && !t.deleted && t.kind === 'expense' && t.split?.mode !== 'personal' && t.paidBy === a.to && a.by !== a.to ? a : null; };
+  function setAsk(s, id, a) { (s.asks ||= {})[id] = a ? { ...a, id, updatedAt: Date.now() } : { id, deleted: true, updatedAt: Date.now() }; return s.asks[id].updatedAt; }
+  function askToggle(id) {
+    const s = space(), t = s && s.tx[id]; if (!t || t.deleted || s.personal) return;
+    const me = meId(s), payer = mem(s, t.paidBy), a = openAsk(s, t);
+    if (t.paidBy === me) return;
+    if (a) {
+      if (a.by !== me) return toast(`${mem(s, a.by).name} already asked ${payer.name}`);
+      const at = setAsk(s, id, null); saved();
+      toast('Question taken back', () => { const s2 = DB.spaces[s.id]; if (!s2 || s2.asks?.[id]?.updatedAt !== at) return toast('It changed since, so it stays as it is'); setAsk(s2, id, a); saved(); });
+      return;
+    }
+    openModal(`<div class="modal-h"><div><h2>Ask ${esc(payer.name)}?</h2><div class="muted small">${esc(t.merchant || t.desc || '')} · <span class="num">${fmt(t.amount)}</span> · ${esc(dayLabel(t.date))}</div></div><button class="btn icon" data-act="close" aria-label="Close">${icon('x')}</button></div>
+      <div class="stack"><p class="muted small" style="margin:0">It stays shared until ${esc(payer.name)} checks it.</p>
+      <input class="input" id="askNote" maxlength="200" placeholder="Note (optional), e.g. Was this yours?" autofocus>
+      <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="askSend" data-id="${esc(id)}">Ask</button></div></div>`);
+  }
+  function askSend(id) {
+    const s = space(), t = s && s.tx[id]; if (!t || t.deleted) return closeModal();
+    const me = meId(s), cur = openAsk(s, t);
+    if (t.paidBy === me || t.kind !== 'expense') { closeModal(); return toast('This one is yours now, nothing to ask'); }
+    if (cur && cur.by !== me) { closeModal(); return toast(`${mem(s, cur.by).name} already asked`); }
+    const note = ($('#askNote')?.value || '').trim().slice(0, 200), at = setAsk(s, id, { by: me, to: t.paidBy, note, at: Date.now() });
+    closeModal(); saved();
+    toast(`Asked ${mem(s, t.paidBy).name} ✓`, () => { const s2 = DB.spaces[s.id]; if (!s2 || s2.asks?.[id]?.updatedAt !== at) return toast('It changed since, so it stays as it is'); setAsk(s2, id, null); saved(); });
+  }
+  function askAnswer(id, mine) {
+    const s = space(), t = s && s.tx[id], a = t && openAsk(s, t); if (!a) return;
+    if (mine) { makePersonal(id); return; } // closes the question; its Undo brings item + question back
+    const at = setAsk(s, id, null); saved();
+    toast('Kept shared ✓', () => { const s2 = DB.spaces[s.id]; if (!s2 || s2.asks?.[id]?.updatedAt !== at) return toast('It changed since, so it stays as it is'); setAsk(s2, id, a); saved(); });
+  }
+  function asksCard(s, all) {
+    const me = meId(s), list = all.map(t => [t, openAsk(s, t)]).filter(([t, a]) => a && t.paidBy === me);
+    if (!list.length) return '';
+    const who = [...new Set(list.map(([, a]) => mem(s, a.by).name))].join(' & ');
+    return `<div class="card asks"><div class="card-h"><h3>${list.length} question${list.length === 1 ? '' : 's'} from ${esc(who)}</h3></div>${list.map(([t, a]) => `<div class="ask-row">
+      <div class="ask-b" data-act="edit" data-id="${t.id}"><div class="ask-l1"><span class="t">${esc(t.merchant || t.desc || '')}</span><span class="num">${fmt(t.amount)}</span></div><div class="muted small">${esc(dayLabel(t.date))}${a.note ? ` · “${esc(a.note)}”` : ''}</div></div>
+      <div class="ask-a"><button class="btn sm" data-act="askShared" data-id="${t.id}">Shared ✓</button><button class="btn sm" data-act="askMine" data-id="${t.id}">${icon('lock')} Mine</button></div></div>`).join('')}</div>`;
   }
   function shareBack(id) {
     const p = personal(), t = p && p.tx[id];
@@ -225,7 +270,7 @@
 
   function newSpace(name, currency, names) {
     const t = Date.now();
-    const s = { id: uid(), name, currency, rates: {}, settingsUpdatedAt: t, createdAt: t, members: {}, categories: {}, rules: {}, tx: {}, recurring: {}, driveFileId: null };
+    const s = { id: uid(), name, currency, rates: {}, settingsUpdatedAt: t, createdAt: t, members: {}, categories: {}, rules: {}, tx: {}, recurring: {}, asks: {}, driveFileId: null };
     names.forEach((n, i) => { const id = uid(); s.members[id] = { id, name: n, color: MEMBER_VARS[i % 8], order: i, updatedAt: t }; });
     DEFAULT_CATEGORIES.forEach(([id, name, icon], i) => { s.categories[id] = { id, name, icon, order: i, updatedAt: t }; });
     return s;
@@ -268,7 +313,7 @@
   const cats = s => Object.values(s.categories).filter(c => !c.deleted).sort((a, b) => a.order - b.order);
   const cat = (s, id) => { const c = s.categories[id]; return c && !c.deleted ? c : { name: 'Other', icon: '📦' }; };
   const catKey = (s, id) => cat(s, id).id ? id : 'other'; // deleted / unknown categories group as Other
-  const mem = (s, id) => s.members[id] || { name: '?', color: '--muted' };
+  const mem = (s, id) => { const m = s.members[id]; return m && m.name ? m : { ...(m || {}), name: 'Someone', color: '--muted' }; };
   const txOrder = (a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.createdAt || 0) - (a.createdAt || 0);
   const txs = s => Object.values(s.tx).filter(t => !t.deleted).sort(txOrder);
   // Expenses I moved from shared space `sh` into My spending. They exist only in my private file (the shared file keeps a
@@ -370,6 +415,7 @@
       parts: Object.fromEntries(Object.entries(sp.parts && typeof sp.parts === 'object' ? sp.parts : {}).filter(([k, v]) => RX.id.test(k) && Number.isFinite(+v)).map(([k, v]) => [k, +v])) } : null;
     out.recurring = coll(s.recurring, r => !RX.day.test(r.start) || !['week', 'month', 'year'].includes(r.every) || !['expense', 'income'].includes(r.kind) ? null
       : { ...r, amount: num(r.amount) || 0, merchant: str(r.merchant), note: str(r.note, 1000), category: idOr(r.category), paidBy: idOr(r.paidBy), split: cleanSplit(r.split), paused: !!r.paused });
+    out.asks = coll(s.asks, a => idOr(a.by) && idOr(a.to) ? { id: a.id, by: idOr(a.by), to: idOr(a.to), note: str(a.note, 200), at: num(a.at) || 0, updatedAt: a.updatedAt } : null);
     out.tx = coll(s.tx, t => {
       if (!RX.day.test(t.date) || !KINDS.includes(t.kind)) return null;
       return {
@@ -545,6 +591,7 @@
     return `
       ${s.demo ? `<div class="card demo-bar"><div><b>You’re exploring sample data.</b> <span class="muted">Click around, add or delete anything. Nothing here is synced.</span></div><div class="row"><button class="btn sm" data-act="demoDelete">Remove sample</button><button class="btn sm primary" data-act="demoLeave">Start my own space ${icon('arrow')}</button></div></div>` : ''}
       <div class="page-head"><div><h1>${esc(s.name)}</h1><div class="sub">${ms.map(m => esc(m.name)).join(' · ')}</div></div><div class="row"><button class="btn sm" data-act="summary" title="Monthly summary" aria-label="Monthly summary">${icon('file')}<span class="hide-m">Monthly summary</span></button>${monthSwitch()}</div></div>
+      ${multi ? asksCard(s, all) : ''}
       <div class="grid g-3-2" style="margin-bottom:16px">
         <div class="dash-l"><div class="card hero">${hero}</div>${anEntry(s, all)}</div>
         <div class="card">
@@ -671,14 +718,19 @@
     let tg = '', sw = '';
     if (s.personal && t.kind === 'expense' && sharedSpace()) { sw = 'shareBack'; tg = `<button class="tx-tg priv" data-act="shareBack" data-id="${t.id}" title="Private. Tap to move back to shared" aria-label="Move back to shared">${icon('lock')}</button>`; }
     else if (multi && t.kind === 'expense' && t.paidBy === me && !pers) { sw = 'toggleSplit'; tg = `<button class="tx-tg" data-act="toggleSplit" data-id="${t.id}" title="Shared. Tap to make it personal (only you see it)" aria-label="Make personal">${icon('users')}</button>`; }
+    else if (multi && !s.personal && t.kind === 'expense' && t.paidBy !== me && !pers) {
+      const a = openAsk(s, t), mine = a && a.by === me, other = a && !mine;
+      if (!other) sw = 'ask';
+      tg = `<button class="tx-tg q ${mine ? 'on' : other ? 'other' : ''}" data-act="askToggle" data-id="${t.id}" title="${mine ? 'Asked. Tap to take the question back' : other ? `Asked by ${esc(mem(s, a.by).name)}` : `Not sure it's shared? Ask ${esc(payer.name)}`}" aria-label="${mine ? 'Take question back' : other ? 'Asked by ' + esc(mem(s, a.by).name) : 'Ask ' + esc(payer.name)}">?</button>`;
+    }
     else if (multi || (s.personal && sharedSpace())) tg = '<span class="tx-tg" aria-hidden="true"></span>'; // keeps amounts in one column
     const sign = t.kind === 'income' ? '+' : '';
     const row = `<div class="tx" data-act="edit" data-id="${t.id}"><div class="ic">${c.icon}</div><div class="tx-b">
         <div class="tx-l1"><span class="t">${esc(t.merchant || t.desc || c.name)}</span><span class="a num ${t.kind === 'income' ? 'good' : ''}">${sign}${fmtH(t.amount, s.currency)}</span></div>
         <div class="tx-l2">${who}<span class="mt">${bits.join('<i>·</i>')}</span></div></div>${tg}</div>`;
     if (!sw) return row;
-    const back = sw === 'toggleSplit' ? `${icon('lock')}<span>Personal</span>` : `${icon('users')}<span>Shared</span>`;
-    return `<div class="tx-sw ${sw === 'shareBack' ? 'to-shared' : ''}" data-swipe="${sw}" data-id="${t.id}"><div class="tx-bg" aria-hidden="true">${back}</div>${row}</div>`;
+    const back = sw === 'toggleSplit' ? `${icon('lock')}<span>Personal</span>` : sw === 'ask' ? `<b class="q-ic">?</b><span>${openAsk(s, t) ? 'Take back' : 'Ask ' + esc(payer.name)}</span>` : `${icon('users')}<span>Shared</span>`;
+    return `<div class="tx-sw ${sw === 'shareBack' ? 'to-shared' : sw === 'ask' ? 'to-ask' : ''}" data-swipe="${sw}" data-id="${t.id}"><div class="tx-bg" aria-hidden="true">${back}</div>${row}</div>`;
   }
 
   function vTransactions(s) {
@@ -1449,6 +1501,8 @@
       category: e.kind === 'transfer' ? null : e.category, paidBy: e.paidBy, toMember: e.kind === 'transfer' ? e.toMember : null, split: e.kind === 'expense' ? e.split : null, note: e.note, source: e.source || 'manual', hash: K.txHash(e.date, amt, e.merchant), createdAt: e.createdAt || t, updatedAt: t };
     let toPersonal = false;
     mutate(s => {
+      const was = e.id && s.tx[rec.id];
+      if (was && s.asks && s.asks[rec.id] && !s.asks[rec.id].deleted && (was.paidBy !== rec.paidBy || was.kind !== rec.kind)) s.asks[rec.id] = { id: rec.id, deleted: true, updatedAt: t };
       s.tx[rec.id] = rec;
       if (!s.personal && rec.kind === 'expense' && rec.split?.mode === 'personal' && rec.paidBy === meId(s)) { moveToPersonal(s, rec.id); toPersonal = true; }
       if (e.id && e.kind !== 'transfer' && e.category !== e._origCat && e.merchant && e.merchant.length >= 3) learnRule(s, e.merchant, e.category);
@@ -1764,6 +1818,10 @@
     edit: el => openTx(space().tx[el.dataset.id]),
     toggleSplit: el => { if (tapTooSoon(el.dataset.id)) return; makePersonal(el.dataset.id); flashRow(el.dataset.id); },
     shareBack: el => { if (tapTooSoon(el.dataset.id)) return; shareBack(el.dataset.id); flashRow(el.dataset.id); },
+    askToggle: el => { if (tapTooSoon(el.dataset.id)) return; askToggle(el.dataset.id); },
+    askSend: el => askSend(el.dataset.id),
+    askShared: el => askAnswer(el.dataset.id, false),
+    askMine: el => askAnswer(el.dataset.id, true),
     anSrc: el => { AN.src = el.dataset.v; render(); },
     anRange: el => { AN.range = el.dataset.v; AN.group = ''; AN.hmLeft = null; render(); },
     anGroup: el => { AN.group = el.dataset.v; render(); },
@@ -1939,6 +1997,11 @@
       swipeEnd = Date.now(); swipeEl = w;
       if (ev.type === 'pointerup' && -dx >= th) {
         const act = w.dataset.swipe, id = w.dataset.id, run = act === 'shareBack' ? shareBack : makePersonal;
+        if (act === 'ask') { // the row stays: spring back, then ask / take back
+          row.style.transition = 'transform .38s cubic-bezier(.34,1.2,.64,1)'; row.style.transform = 'translateX(0)'; w.classList.remove('arm'); w.style.removeProperty('--p');
+          setTimeout(() => { if (g?.w !== w) reset(w, row); if (!tapTooSoon(id)) askToggle(id); }, 400);
+          return;
+        }
         if (route() !== 'mine' && (act === 'shareBack' || showMoved())) { // stays in this list: shared ↔ crossed out
           w.classList.add('gone-soft'); row.style.transition = 'transform .38s cubic-bezier(.34,1.2,.64,1)'; row.style.transform = 'translateX(0)';
           setTimeout(() => { run(id); if (w.isConnected) render(); flashRow(id); }, 300);
@@ -2015,7 +2078,7 @@
   document.addEventListener('mousemove', e => { const el = e.target.closest('[data-tip]'); if (!el) { tipEl.style.opacity = 0; return; } tipEl.textContent = el.dataset.tip; tipEl.style.opacity = 1; tipEl.style.left = Math.min(e.clientX + 14, innerWidth - tipEl.offsetWidth - 8) + 'px'; tipEl.style.top = (e.clientY + 14) + 'px'; });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && $('#modalRoot').children.length) { requestClose(); return; }
-    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { if (e.key === 'Enter' && document.activeElement.id === 'tAmt') saveTx(); return; }
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { if (e.key === 'Enter' && document.activeElement.id === 'tAmt') saveTx(); if (e.key === 'Enter' && document.activeElement.id === 'askNote') { const b = $('[data-act="askSend"]'); if (b) askSend(b.dataset.id); } return; }
     if (e.key === 'n' && space() && !$('#modalRoot').children.length) { e.preventDefault(); openTx(null); }
   });
   window.addEventListener('hashchange', e => {

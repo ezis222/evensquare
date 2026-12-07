@@ -576,3 +576,10 @@ main.enter .an-wdb span { animation: growY .8s var(--ease-out) both .2s; }
   .an-tools { width: 100%; justify-content: space-between; row-gap: 6px; }
   .an-tools .seg.sm button { padding: 5px 9px; }
 }
+
+/* join: what Google Drive access means */
+.drive-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.drive-note svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--accent); }
+.drive-note b { color: var(--ink); font-weight: 600; }
+.linkbtn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.stack > .linkbtn { align-self: center; padding: 6px; }

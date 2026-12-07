@@ -22,7 +22,7 @@
     });
   } catch (e) { /* storage blocked: nothing to migrate */ }
 
-  const S = (K.sync = { email: localStorage.getItem('evensquare.gemail') || '' });
+  const S = (K.sync = { email: localStorage.getItem('evensquare.gemail') || '', name: localStorage.getItem('evensquare.gname') || '' });
 
   // ---------- token (kept across reloads until it expires, so a reload doesn't need a new sign-in) ----------
   function setToken(t, expiresIn) {
@@ -37,6 +37,7 @@
     try {
       const me = await (await fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: 'Bearer ' + token } })).json();
       S.email = me.user?.emailAddress || ''; localStorage.setItem('evensquare.gemail', S.email);
+      S.name = me.user?.displayName || ''; localStorage.setItem('evensquare.gname', S.name);
     } catch (_) {}
   }
 
@@ -180,12 +181,17 @@
   });
 
   // Removes EvenSquare's Drive access for this Google account (Google revokes the whole grant, so other devices reconnect too).
+  // Sign out on this device only (no revoke, other devices stay signed in): for "Use another Google account".
+  S.signOut = () => {
+    localStorage.removeItem(RT_KEY); clearToken();
+    ['evensquare.gconnected', 'evensquare.gemail', 'evensquare.gname', 'evensquare.folderId'].forEach(k => localStorage.removeItem(k)); S.email = ''; S.name = '';
+  };
   S.disconnect = () => {
     const rt = localStorage.getItem(RT_KEY);
     if (rt && TS) tokenServer('/revoke', { rt }).catch(() => {});
     else if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
     localStorage.removeItem(RT_KEY);
-    clearToken(); localStorage.removeItem('evensquare.gconnected'); localStorage.removeItem('evensquare.gemail'); S.email = '';
+    clearToken(); localStorage.removeItem('evensquare.gconnected'); localStorage.removeItem('evensquare.gemail'); localStorage.removeItem('evensquare.gname'); localStorage.removeItem('evensquare.folderId'); S.email = ''; S.name = '';
   };
 
   async function api(path, opts = {}, retried = false) {

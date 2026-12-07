@@ -1547,53 +1547,104 @@
     openModal(`<div class="modal-h"><h2>Install EvenSquare</h2><button class="btn icon" data-act="close">${icon('x')}</button></div><ol style="margin:0;padding-left:20px;line-height:1.7">${steps.map(x => `<li>${x}</li>`).join('')}</ol>`);
   }
 
-  // Join flow. fileId comes from an invite link (#/join/<id>). Sign-in and the picker both need a click,
-  // so every step is a button in the modal.
+  // Join flow. fileId comes from an invite link (#/join/<id>). Invite path: one tap ("Continue with Google"), Google's own
+  // screens, then the shared file opens by itself (Google's file window pops up only when Drive needs her OK), then "Yes, I'm X".
   // signIn: opened from "Already use EvenSquare?" — same flow, it lists your own spaces as well as shared ones.
+  const DRIVE_NOTE = `<div class="drive-note">${icon('lock')}<div><b>Your Google Drive stays private.</b> EvenSquare can only use the files it makes itself (one folder called “EvenSquare”) and the shared file you open. It can’t see, change or delete anything else in your Drive.</div></div>`;
   async function openJoin(fileId, signIn) {
     if (!K.sync.configured()) { toast('Sync is not set up on this copy of EvenSquare yet'); return; }
     UI.joinId = fileId || '';
     await K.sync.ready(); // back from Google sign-in: wait until the sign-in code has been swapped
     const head = `<div class="modal-h"><h2>${fileId ? 'You’re invited 🎉' : signIn ? 'Sign in' : 'Join a shared space'}</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>`;
-    if (!K.sync.canSync()) {
-      openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">${signIn ? 'Sign in with the Google account you use EvenSquare with. Your spaces come back from your Google Drive.' : `${fileId ? 'Someone shared an EvenSquare space with you. ' : ''}Sign in with the Google account the invite was sent to.`}</p>
-        <button class="btn primary" data-act="joinConnect" data-id="${fileId || ''}" ${signIn ? 'data-signin="1"' : ''}>${icon('cloud')} Continue with Google</button></div>`);
-      return;
-    }
-    if (fileId) {
-      openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">Signed in as ${esc(K.sync.email)}. Google will now ask you to confirm the shared file — tap it, then <b>Select</b>.</p>
-        <button class="btn primary" data-act="joinPick" data-id="${fileId}">Open the shared space ${icon('arrow')}</button></div>`);
-      return;
-    }
+    if (!K.sync.canSync()) { joinSignIn(head, fileId, signIn); return; }
+    if (fileId) { joinInvite(fileId); return; }
     openModal(`${head}<div class="stack" id="joinBody"><p class="muted">${signIn ? 'Looking for your spaces' : 'Looking for spaces shared with'} ${esc(K.sync.email)}…</p></div>`);
     let files = [];
     try { files = await K.sync.listShared(); } catch (e) { console.warn(e); }
     const known = new Set(Object.values(DB.spaces).map(s => s.driveFileId));
     const avail = files.filter(f => !known.has(f.id));
+    if (!$('#joinBody')) return;
     $('#joinBody').innerHTML = `${avail.map(f => `<button class="btn" style="justify-content:space-between" data-act="joinFile" data-id="${f.id}"><span>${esc(f.name.replace(/^EvenSquare – |\.json$/g, ''))}</span><span class="muted small">${esc(f.owners?.[0]?.displayName || '')}</span></button>`).join('')}
       <p class="muted small" style="margin:0">${avail.length ? 'Not listed? ' : ''}Open the invite link you got by email — or find the space in your Google Drive:</p>
       <button class="btn ${avail.length ? '' : 'primary'}" data-act="joinPick">${icon('cloud')} Choose from Google Drive</button>`;
   }
+  function joinSignIn(head, fileId, signIn) {
+    openModal(`${head}<div class="stack"><p class="muted" style="margin-top:0">${signIn ? 'Sign in with the Google account you use EvenSquare with. Your spaces come back from your Google Drive.' : `${fileId ? 'Someone shared their EvenSquare space with you. ' : ''}Sign in with the Google account the invite was sent to.`}</p>
+        ${DRIVE_NOTE}<button class="btn primary" data-act="joinConnect" data-id="${esc(fileId || '')}" ${signIn ? 'data-signin="1"' : ''}>${icon('cloud')} Continue with Google</button></div>`);
+  }
+  // Signed in + invite link: open the file straight away. Only if Drive hasn't given this app the file yet does Google's
+  // file window appear (drive.file rule: she confirms the one file once). One run at a time, even if sign-in fires twice.
+  function joinStep(fileId, html) {
+    openModal(`<div class="modal-h"><h2>You’re invited 🎉</h2><button class="btn icon" data-act="close">${icon('x')}</button></div><div class="stack">${html}</div>`);
+  }
+  // pick = Drive wants her OK for the file (button opens Google's file window); otherwise the button simply tries again.
+  // "Use another Google account" only on a device with no shared spaces yet (switching would cut their sync).
+  const joinRetry = (fileId, msg, pick) => joinStep(fileId, `<p class="muted" style="margin-top:0">${msg}</p>
+    <button class="btn primary" data-act="${pick ? 'joinPick' : 'joinAgain'}" data-id="${esc(fileId)}">${pick ? 'Open the shared space' : 'Try again'} ${icon('arrow')}</button>
+    <p class="muted small" style="margin:0">Signed in as ${esc(K.sync.email)}.${Object.values(DB.spaces).some(x => !x.personal && !x.demo) ? '' : ` Not the address the invite went to? <button class="linkbtn" data-act="joinSwitch">Use another Google account</button>`}</p>`);
+  async function joinInvite(fileId) {
+    if (UI.joinBusy) return; // already running: its own screens are showing
+    UI.joinBusy = fileId; UI.joinId = fileId;
+    const gone = () => UI.joinId !== fileId; // closed (X) meanwhile: stop quietly
+    joinStep(fileId, `<p class="muted" style="margin:0">Opening the shared space…</p>`);
+    try {
+      let data;
+      try { data = await K.sync.join(fileId); }
+      catch (e) {
+        if (!e.needsPick) throw e;
+        if (gone()) return;
+        joinStep(fileId, `<p class="muted" style="margin:0">Google asks you to confirm the file once: tap <b>EvenSquare – …</b>, then <b>Select</b>.</p>`);
+        const picked = await K.sync.pickSpace(fileId);
+        if (gone()) return;
+        if (!picked) { joinRetry(fileId, 'Tap below and choose the shared file to open it.', true); return; }
+        data = await K.sync.join(picked);
+      }
+      if (!gone()) joined(data);
+    } catch (e) {
+      console.warn(e);
+      if (gone()) return;
+      if (e.needsAuth) { joinSignIn(`<div class="modal-h"><h2>You’re invited 🎉</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>`, fileId); return; }
+      const denied = e.status === 404 || e.status === 403 || e.needsPick;
+      joinRetry(fileId, denied ? 'This Google account can’t open the shared file. Check that you’re signed in with the address the invite was sent to.' : esc(e.message || 'Something went wrong.'), denied);
+    } finally { UI.joinBusy = ''; }
+  }
   async function joinPick(fileId) {
+    if (UI.picking) return; UI.picking = true; // double tap = one picker
     try {
       const id = await K.sync.pickSpace(fileId || undefined);
       if (id) joinFile(id);
     } catch (e) { if (e.needsAuth) openJoin(fileId); else toast(e.message); }
+    finally { UI.picking = false; }
+  }
+  function joined(data) {
+    DB.spaces[data.id] = data.id in DB.spaces ? K.mergeSpaces(DB.spaces[data.id], data).merged : data; if (DB.removed) delete DB.removed[data.id];
+    DB.spaces[data.id].driveFileId = data.driveFileId; DB.spaces[data.id].lastSyncedAt = Date.now();
+    LOC.activeId = data.id; UI.joinId = undefined; persist(); persistLoc(); closeModal(); location.hash = '#/dashboard'; render();
+    openWhoAmI();
   }
   async function joinFile(id) {
     try {
       let data;
       try { data = await K.sync.join(id); }
       catch (e) { if (!e.needsPick) throw e; const picked = await K.sync.pickSpace(e.fileId); if (!picked) return; data = await K.sync.join(picked); }
-      DB.spaces[data.id] = data.id in DB.spaces ? K.mergeSpaces(DB.spaces[data.id], data).merged : data; if (DB.removed) delete DB.removed[data.id];
-      DB.spaces[data.id].driveFileId = data.driveFileId; DB.spaces[data.id].lastSyncedAt = Date.now();
-      LOC.activeId = data.id; persist(); persistLoc(); closeModal(); location.hash = '#/dashboard'; render();
-      openWhoAmI();
+      joined(data);
     } catch (e) { toast(e.message); }
   }
-  function openWhoAmI() {
-    const s = space();
-    openModal(`<div class="modal-h"><h2>Who are you?</h2></div><p class="muted">So EvenSquare can say “you owe” and pre-fill “paid by” on this device.</p><div class="chips">${members(s).map(m => `<button class="chip" data-act="pickMe" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div>`);
+  // Guess who this is from the Google name / email ("ieva.melko@…" → Ieva). Only a single clear match counts.
+  function guessMe(s) {
+    const first = x => String(x || '').trim().toLowerCase().split(/[\s._\-+0-9@]+/)[0];
+    const keys = new Set([first(K.sync.name), first(K.sync.email)].filter(k => k.length >= 2));
+    const hit = members(s).filter(m => keys.has(first(m.name)) || keys.has(String(m.name).trim().toLowerCase()));
+    return hit.length === 1 ? hit[0] : null;
+  }
+  function openWhoAmI(all) {
+    const s = space(), g = !all && guessMe(s);
+    if (g) {
+      openModal(`<div class="modal-h"><h2>Welcome, ${esc(g.name)} 👋</h2></div><p class="muted" style="margin-top:0">You’re in “${esc(s.name)}”. Is this you?</p>
+        <div class="stack"><button class="btn primary" data-act="pickMe" data-id="${esc(g.id)}">Yes, I’m ${esc(g.name)}</button><button class="linkbtn" data-act="whoAll">I’m someone else</button></div>`);
+      return;
+    }
+    openModal(`<div class="modal-h"><h2>Who are you?</h2></div><p class="muted">So EvenSquare can say “you owe” and pre-fill “paid by” on this device.</p><div class="chips">${members(s).map(m => `<button class="chip" data-act="pickMe" data-id="${esc(m.id)}">${esc(m.name)}</button>`).join('')}</div>`);
   }
 
   // ---------- import flow ----------
@@ -1737,7 +1788,10 @@
     joinPick: el => joinPick(el.dataset.id),
     install: () => installApp(),
     joinFile: el => { const id = el.dataset.id || ($('#joinCode') && $('#joinCode').value.trim()); if (id) joinFile(id); },
-    pickMe: el => { LOC.me[space().id] = el.dataset.id; persistLoc(); closeModal(); render(); },
+    pickMe: el => { LOC.me[space().id] = el.dataset.id; persistLoc(); closeModal(); render(); toast(`You’re in as ${mem(space(), el.dataset.id).name} ✓`); },
+    whoAll: () => openWhoAmI(true),
+    joinSwitch: () => { const id = UI.joinId; K.sync.signOut(); setSync('idle'); openJoin(id || undefined); },
+    joinAgain: el => joinInvite(el.dataset.id),
     setMe: el => { LOC.me[space().id] = el.dataset.id; persistLoc(); render(); },
     addMember: () => { const name = prompt('Name'); if (!name) return; mutate(s => { const id = uid(); s.members[id] = { id, name: name.trim(), color: MEMBER_VARS[Object.keys(s.members).length % 8], order: Object.keys(s.members).length, updatedAt: Date.now() }; }); },
     delMember: el => { const s = space(), id = el.dataset.id; const used = txs(s).some(t => t.paidBy === id || t.toMember === id); if (!confirm(used ? 'This person has transactions. Hide them from lists? (history is kept)' : 'Remove this person?')) return; mutate(s => { s.members[id] = { ...s.members[id], deleted: true, updatedAt: Date.now() }; }); },
@@ -1950,7 +2004,8 @@
     const d = K.sync.takeAuth(); if (!d) return;
     if (d.error) { toast(d.error); setSync('idle'); return; }
     const jm = location.hash.match(/^#\/join\/([-\w]{20,})/);
-    if ($('#modalRoot').children.length && UI.joinId !== undefined) { closeModal(); openJoin(UI.joinId || undefined); } else if (!jm) softRender();
+    if (UI.joinBusy) { /* an invite is already opening: leave its screens alone */ }
+    else if ($('#modalRoot').children.length && UI.joinId !== undefined) { const id = UI.joinId; closeModal(); openJoin(id || undefined); } else if (!jm) softRender();
     syncNow(false);
   });
   window.addEventListener('evensquare:auth', onAuth); onAuth();

@@ -25,10 +25,10 @@ Google Cloud project **`evensquare`** (number `26918786480`), owner ezis222:
 - OAuth client **EvenSquare web** (Web application):
   - JavaScript origins: `https://ezis222.github.io`, `http://localhost:8080`
   - Redirect URIs (full-page sign-in on iPhone/iPad home-screen app): `https://ezis222.github.io/evensquare/`, `http://localhost:8080/`
-- API key **EvenSquare Picker (browser)**: restricted to the Google Picker API and the sites `https://ezis222.github.io/evensquare/*`, `http://localhost:8080/*`.
+- API key **EvenSquare Picker (browser)**: restricted to the Google Picker API + Google Drive API (the Picker calls Drive with the key) and the sites `https://ezis222.github.io/*`, `https://ezis222.github.io/evensquare/*`, `http://localhost:8080/*`. The Picker sends only the bare origin (`https://ezis222.github.io`, no path), so a path-only entry gives "The API developer key is invalid".
 - All three values are in `config.js` (they are public by design).
 
-**Adding a domain (e.g. evensquare.app):** add it to the client's JavaScript origins (`https://evensquare.app`) and redirect URIs (`https://evensquare.app/`), and to the API key's websites (`https://evensquare.app/*`), and to the Worker's `ALLOWED_ORIGINS` (below).
+**Adding a domain (e.g. evensquare.app):** add it to the client's JavaScript origins (`https://evensquare.app`) and redirect URIs (`https://evensquare.app/`), and to the API key's websites (`https://evensquare.app/*`, origin level, no path), and to the Worker's `ALLOWED_ORIGINS` (below).
 
 ### Stay signed in: token helper on Cloudflare (optional, recommended)
 Without it, Google's sign-in lasts ~1 hour and then the app shows *Tap to sync*. With it, each device signs in once and stays connected. The helper (`worker/worker.js`) holds the OAuth client secret and stores nothing: the long-lived token goes back to the browser encrypted, so only the Worker can use it.

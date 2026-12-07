@@ -1,8 +1,9 @@
 # Status: EvenSquare (formerly Ourfolio, originally Kopā) — shared finances app
-Updated: 2026-12-07
+Updated: 2026-12-07 (3)
 ## Goal
 An installable PWA for sharing finances (couples/families/solo). It auto-syncs via Google Drive, imports bank statements (CSV/XLSX/PDF) with cleaning and auto-categories, shows who owes whom per month and in total, and has strong analytics. **It may be sold on Etsy or elsewhere.** Full spec: `PROJECT_PROMPT.md`.
 ## Done (newest first)
+- 2026-12-07 (3): **Join fixed + simpler.** Ieva's join failed with "The API developer key is invalid" (in the Google file window, phone + computer): the Picker sends only the bare origin `https://ezis222.github.io`, but the key allowed only `…/evensquare/*`. Fixed in Google Cloud (with Eddie's OK): key websites now also `https://ezis222.github.io/*` + `https://ezis222.github.io`, and API restrictions Picker + **Drive API** (Google's save warning showed the Picker calling Drive with the key; it also listed Geocoding/Places traffic on the key, blocked, not ours). Invite flow reworked: one "Continue with Google" tap with a box saying Drive access is only the app's own "EvenSquare" folder + the shared file; after sign-in the space opens by itself (Google's file window only when Drive needs the one-time OK); then "Welcome, Ieva 👋 · Yes, I'm Ieva" guessed from the Google name/email (one clear match only, else the name list). Clear retry screens (picker closed → Open the shared space; network → Try again; "Use another Google account" only on a device with no spaces, signs out locally without revoking). `K.sync.name` (`evensquare.gname`), `K.sync.signOut`, disconnect also drops `evensquare.folderId`. Sonnet review agent: fixed onAuth wiping the invite id, late join after closing, retry opening the picker on network errors, double picker, unescaped member ids. Tested with stubbed Google on localhost (375 px). Not pushed yet. Backup of the shared space read for Ieva's import: Ieva has 495 items (sheet Jan 2024 – 13 Apr 2026, rent/insurance to Oct 2026), all whole francs → her bank list must be matched here before she imports (plan: one-to-one matching, months covered by the sheet default to skip, monthly totals check, second review, she imports only a cleaned "new rows" file).
 - 2026-12-07 (2): **Analytics → Year by year** (card under the KPI tiles, always every year whatever range is picked; follows Shared/Mine/Both and picked categories). Per year: total, bar vs biggest year, ▲/▼ vs the year before (current year: so far vs same days last year; only when that year has data from January; none for future years), average per month. Shared space with 2+ people: per person paid (colour) + fair share (grey), shared expenses only (Both says "people: shared only"); removed people who paid still listed. Tap a year → opens in place (one at a time) with Months | Categories; month rows show "Name amount" per person, tap → sheet of that month (Open in Activity when Shared + no categories picked; new drill kind `per`), category tap → sheet with "Show only". State `AN.yrOpen`, `AN.yrView`. Tested desktop + 375 px, light + dark, Mine/Both/chips, 2027-dated item; Sonnet review agent checked the maths by hand (no bugs), its 3 edge cases fixed. Not pushed yet.
 - 2026-12-07: **Month by month (Shared) shows every month on request.** It was capped at the latest 12 months (Eddie couldn't scroll past Nov 2025). Still 12 by default; small "All" button top right of the card (same as Recent) opens all, "Less" folds back (`UI.monthsAll`, action `monthsAll`). Checked on localhost with 24 months of test data, desktop + 375 px. Not pushed yet.
 - 2026-12-03 (4): **Analytics category chips pick instead of hide** (Eddie's idea): nothing picked = all; tap = only that one; more taps add; tap again or "Show all" to undo. Picked chips stay in colour, the rest fade; the sticky bar says "Showing 2 of 11 categories: …". "Show only X" in the sheet = pick just X. State `AN.sel` (was `AN.off`).
@@ -29,7 +30,7 @@ An installable PWA for sharing finances (couples/families/solo). It auto-syncs v
 - v0.2: private "My spending" space plus its own dashboard.
 - v0.1: full app (dashboard, transactions, import Revolut/UBS/XLSX/PDF, splits, settle up, settings, Drive sync, PWA).
 ## In progress
-- Push session-2 + 3 changes to GitHub (live site still runs the old version).
+- Nothing half-done. Live = c93b3fc (Month by month All button + Analytics Year by year), both pushed 2026-12-07.
 - Eddie: check sign-in once on the live site (https://ezis222.github.io/evensquare/) (one consent redirect per device; localhost test passed 2026-12-02: sign-in → sealed rt stored → token deleted + reload → silent /refresh → Drive sync, no prompt). Optional: drop `http://localhost:8080` from the Worker's ALLOWED_ORIGINS for production; add a rate-limit rule; delete old client secret `…4GNG` in Google Cloud once happy.
 - Still to test with Eddie: invite + join with a 2nd Google account, iPhone home-screen app, real Revolut/UBS exports.
 ## Decisions & facts
@@ -45,11 +46,12 @@ An installable PWA for sharing finances (couples/families/solo). It auto-syncs v
 - Unverified: Google Picker + pop-up sign-in inside an installed iPhone app (redirect fallback is coded; invite links should be opened in Safari).
 - Drive sync tested live on desktop Chrome only.
 ## Next step
-1. Eddie: paste Worker code + client secret in Cloudflare (see In progress).
-2. Claude: set `tokenServer`, test sign-in on localhost, then push (with Eddie's OK) → live site gets sessions 2 + 3 and no more "Tap to sync".
-3. Invite/join test with a 2nd Google account + iPhone; real bank exports.
-4. Register evensquare.app → custom domain (also fixes the shared-origin issue), then selling prep (landing page, Etsy listing).
+0. Check the Google file window works (Join shared space… → Choose from Google Drive), push the join rework, Ieva joins (Chrome, her own account). Then Eddie sends Ieva's bank file → match against the space (backup `~/Downloads/evensquare-Ezis-Ieva-2026-12-07.json`) and build her check page + cleaned file.
+1. Eddie: check Year by year in Analytics on the iPhone with his real data (refresh the app first) and say what to change.
+2. Invite/join test with a 2nd Google account + iPhone; real bank exports.
+3. Optional Worker hardening (In progress), then register evensquare.app → custom domain (also fixes the shared-origin issue), then selling prep (landing page, Etsy listing).
 ## Session log
+- 2026-12-07 (3): Ieva join error diagnosed (Picker key referrer), join flow reworked + Drive note, review agent + fixes; plan for de-duplicating Ieva's import.
 - 2026-12-07 (2): Analytics Year by year card + review agent + fixes.
 - 2026-12-07: Month by month: All button to see every month (was capped at 12).
 - 2026-12-03 (4): Analytics chips → pick to show.

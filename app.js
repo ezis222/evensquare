@@ -22,12 +22,13 @@
   const initials = n => String(n || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   let toastT, toastUndo = null;
-  // toast(msg) or toast(msg, undoFn): the second form shows an Undo button for 5 s
-  const toast = (msg, undo) => {
+  // toast(msg) or toast(msg, undoFn): the second form shows an Undo button for 5 s.
+  // toast(msg, fn, label) shows `label` on the button instead (an offer, kept 8 s).
+  const toast = (msg, undo, label) => {
     const t = $('#toast'); toastUndo = typeof undo === 'function' ? undo : null;
-    t.innerHTML = `<span>${esc(msg)}</span>${toastUndo ? '<button type="button" class="toast-btn">Undo</button>' : ''}`;
+    t.innerHTML = `<span>${esc(msg)}</span>${toastUndo ? `<button type="button" class="toast-btn">${esc(label || 'Undo')}</button>` : ''}`;
     t.classList.toggle('act', !!toastUndo); t.classList.add('on'); clearTimeout(toastT);
-    toastT = setTimeout(() => { t.classList.remove('on'); toastUndo = null; }, toastUndo ? 5000 : 2800);
+    toastT = setTimeout(() => { t.classList.remove('on'); toastUndo = null; }, toastUndo ? (label ? 8000 : 5000) : 2800);
   };
   // money as HTML with the currency code set smaller (CHF 45.80 → <span class="cur">CHF</span>45.80)
   const fmtH = (n, cur) => {
@@ -168,16 +169,25 @@
     return p || null;
   }
   // Move an expense out of a shared space into the private space (shared file keeps only a bare tombstone)
+  // a category My spending doesn't have folds into a close one (home/gifts → shopping, transport → car), else Other
+  function foldCat(sp, c) {
+    const has = x => sp.categories[x] && !sp.categories[x].deleted, fold = { home: 'shopping', transport: 'car', gifts: 'shopping' }[c];
+    return !c || has(c) ? c : fold && has(fold) ? fold : 'other';
+  }
+  K.foldCat = foldCat;
   function moveToPersonal(sh, id) {
     const t = sh.tx[id], p = personal(true), now = Date.now();
-    p.tx[id] = { ...t, paidBy: 'me', toMember: null, split: { mode: 'personal', members: ['me'], parts: {} }, fromSpace: sh.id, updatedAt: now };
+    // My spending may use fewer categories (deleted ones fold into a close one, else Other)
+    const category = foldCat(p, t.category);
+    p.tx[id] = { ...t, category, sharedCategory: category !== t.category ? t.category : undefined, paidBy: 'me', toMember: null, split: { mode: 'personal', members: ['me'], parts: {} }, fromSpace: sh.id, updatedAt: now };
     sh.tx[id] = { id, deleted: true, updatedAt: now };
   }
   function moveToShared(p, id) {
     const t = p.tx[id], sh = (DB.spaces[t.fromSpace] && !DB.spaces[t.fromSpace].personal) ? DB.spaces[t.fromSpace] : sharedSpace();
     if (!sh) return false;
-    const now = Date.now(), { fromSpace, ...rest } = t;
-    sh.tx[id] = { ...rest, paidBy: meId(sh), split: { mode: 'equal', members: members(sh).map(m => m.id), parts: {} }, updatedAt: now };
+    const now = Date.now(), { fromSpace, sharedCategory, ...rest } = t;
+    // back in shared it gets its original category again (My spending may have folded it)
+    sh.tx[id] = { ...rest, category: sharedCategory && cat(sh, sharedCategory).id ? sharedCategory : rest.category, paidBy: meId(sh), split: { mode: 'equal', members: members(sh).map(m => m.id), parts: {} }, updatedAt: now };
     p.tx[id] = { id, deleted: true, updatedAt: now };
     return true;
   }
@@ -256,7 +266,8 @@
   const members = s => Object.values(s.members).filter(m => !m.deleted).sort((a, b) => a.order - b.order);
   const allMembers = s => Object.values(s.members).sort((a, b) => a.order - b.order);
   const cats = s => Object.values(s.categories).filter(c => !c.deleted).sort((a, b) => a.order - b.order);
-  const cat = (s, id) => s.categories[id] || { name: 'Other', icon: '📦' };
+  const cat = (s, id) => { const c = s.categories[id]; return c && !c.deleted ? c : { name: 'Other', icon: '📦' }; };
+  const catKey = (s, id) => cat(s, id).id ? id : 'other'; // deleted / unknown categories group as Other
   const mem = (s, id) => s.members[id] || { name: '?', color: '--muted' };
   const txOrder = (a, b) => b.date.localeCompare(a.date) || (b.time || '').localeCompare(a.time || '') || (b.createdAt || 0) - (a.createdAt || 0);
   const txs = s => Object.values(s.tx).filter(t => !t.deleted).sort(txOrder);
@@ -514,7 +525,7 @@
     const prevTotal = sum(all.filter(t => t.kind === 'expense' && t.date.startsWith(shiftMonth(viewMonth, -1))), 'amount');
     const myShare = sum(exp, t => shares(s, t)[me] || 0);
     const income = sum(monthTx.filter(t => t.kind === 'income'), 'amount');
-    const byCat = {}; exp.forEach(t => byCat[t.category] = (byCat[t.category] || 0) + t.amount);
+    const byCat = {}; exp.forEach(t => { const k = catKey(s, t.category); byCat[k] = (byCat[k] || 0) + t.amount; });
     const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
     const top = catRows[0];
     const delta = prevTotal ? (total - prevTotal) / prevTotal * 100 : null;
@@ -576,7 +587,7 @@
     Object.values(DB.spaces).filter(x => !x.personal).forEach(sh => { const me = meId(sh); txs(sh).filter(t => t.kind === 'expense').forEach(t => { const v = shares(sh, t)[me] || 0; if (v > 0.004) out.push({ date: t.date, amount: v, category: t.category, src: 's' }); }); });
     return out;
   }
-  const catAny = (p, id) => p.categories[id] || sharedSpace()?.categories[id] || { name: 'Other', icon: '📦' };
+  const catAny = (p, id) => [p.categories[id], sharedSpace()?.categories[id]].find(c => c && !c.deleted) || { name: 'Other', icon: '📦' };
   function vMine(p) {
     const all = UI.mineShared === false ? mineItems(p).filter(x => x.src === 'p') : mineItems(p);
     const incl = UI.mineShared !== false;
@@ -584,7 +595,7 @@
     const total = sum(month, 'amount'), pers = sum(month.filter(x => x.src === 'p'), 'amount'), shr = sum(month.filter(x => x.src === 's'), 'amount');
     const prev = sum(all.filter(x => x.date.startsWith(shiftMonth(viewMonth, -1))), 'amount');
     const delta = prev ? (total - prev) / prev * 100 : null;
-    const byCat = {}; month.forEach(x => byCat[x.category] = (byCat[x.category] || 0) + x.amount);
+    const byCat = {}; month.forEach(x => { const k = catAny(p, x.category).id || 'other'; byCat[k] = (byCat[k] || 0) + x.amount; });
     const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]), maxCat = catRows[0] ? catRows[0][1] : 1;
     const months = Array.from({ length: 12 }, (_, i) => shiftMonth(viewMonth, i - 11));
     UI.mineSeries = { months, p: months.map(mk => sum(all.filter(x => x.src === 'p' && x.date.startsWith(mk)), 'amount')), s: incl ? months.map(mk => sum(all.filter(x => x.src === 's' && x.date.startsWith(mk)), 'amount')) : null };
@@ -633,7 +644,7 @@
 
   function txRow(s, t) {
     if (t._moved) {
-      const c = s.categories[t.category] ? cat(s, t.category) : catAny(DB.spaces.personal || s, t.category);
+      const c = s.categories[t.category] && !s.categories[t.category].deleted ? cat(s, t.category) : catAny(DB.spaces.personal || s, t.category);
       return `<div class="tx-sw to-shared" data-swipe="shareBack" data-id="${t.id}"><div class="tx-bg" aria-hidden="true">${icon('users')}<span>Back to shared</span></div>
         <div class="tx moved" data-act="movedTap" data-id="${t.id}"><div class="ic">${c.icon}</div><div class="tx-b">
         <div class="tx-l1"><span class="t">${esc(t.merchant || t.desc || c.name)}</span><span class="a num">${fmtH(t.amount, s.currency)}</span></div>
@@ -937,7 +948,8 @@
   // category picker: nothing picked = all categories; picked ones = only those
   const anOff = () => { const s = new Set(AN.sel); return { has: c => s.size > 0 && !s.has(c) }; };
   const pctS = p => Math.abs(p) >= 1000 ? '>999%' : Math.abs(p).toFixed(0) + '%';
-  const anCat = id => { const sh = sharedSpace(), p = DB.spaces.personal; return (sh && sh.categories[id]) || (p && p.categories[id]) || { name: 'Other', icon: '📦' }; };
+  const liveCat = (sp, id) => sp && sp.categories[id] && !sp.categories[id].deleted ? sp.categories[id] : null;
+  const anCat = id => liveCat(sharedSpace(), id) || liveCat(DB.spaces.personal, id) || { name: 'Other', icon: '📦' };
   // a period as words: "Dec 2026", "2026", "1 – 3 Dec 2026"
   function perLabel(a, b) {
     if (a.slice(5) === '01-01' && b.slice(5) === '12-31' && a.slice(0, 4) === b.slice(0, 4)) return a.slice(0, 4);
@@ -950,7 +962,7 @@
   // every expense the chosen source covers, as flat rows (amount = what counts for this view)
   function anItems() {
     const sh = sharedSpace(), p = DB.spaces.personal, out = [];
-    const known = id => ((sh && sh.categories[id]) || (p && p.categories[id])) ? id : 'other';
+    const known = id => liveCat(sh, id) || liveCat(p, id) ? id : 'other';
     const add = (t, amount, src, s) => out.push({ id: t.id, date: t.date, amount, full: t.amount, cat: known(t.category), merchant: String(t.merchant || t.desc || '').trim(), paidBy: t.paidBy, src, sp: s.id });
     if (AN.src !== 'mine' && sh) txs(sh).forEach(t => { if (t.kind === 'expense') add(t, t.amount, 's', sh); });
     if (AN.src !== 'shared' && p) txs(p).forEach(t => { if (t.kind === 'expense') add(t, t.amount, 'p', p); });
@@ -1442,11 +1454,37 @@
       if (e.id && e.kind !== 'transfer' && e.category !== e._origCat && e.merchant && e.merchant.length >= 3) learnRule(s, e.merchant, e.category);
       if (rid) {
         const home = toPersonal ? personal(true) : s, x = home.tx[rec.id];
-        (home.recurring ||= {})[rid] = { id: rid, kind: rec.kind, every: e.repeat, start: rec.date, amount: rec.amount, merchant: rec.merchant, category: rec.category, paidBy: x.paidBy, split: x.split, note: rec.note, updatedAt: t };
+        (home.recurring ||= {})[rid] = { id: rid, kind: rec.kind, every: e.repeat, start: rec.date, amount: rec.amount, merchant: rec.merchant, category: x.category, paidBy: x.paidBy, split: x.split, note: rec.note, updatedAt: t };
       }
     });
     if (rid && runRecurring()) render();
-    closeModal(); toast(toPersonal ? 'Saved to My spending 🔒' : rid ? `Added ✓ · repeats ${e.repeat === 'week' ? 'weekly' : e.repeat + 'ly'}` : e.id ? 'Saved' : 'Added ✓');
+    closeModal();
+    if (e.id && !toPersonal && rec.kind === 'expense' && rec.category && e.category !== e._origCat && offerSameShop(rec)) return;
+    toast(toPersonal ? 'Saved to My spending 🔒' : rid ? `Added ✓ · repeats ${e.repeat === 'week' ? 'weekly' : e.repeat + 'ly'}` : e.id ? 'Saved' : 'Added ✓');
+  }
+  // After a category change: offer to move every other expense from the same shop too (one tap, then Undo)
+  const shopKey = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function offerSameShop(rec) {
+    const s = space(), key = shopKey(rec.merchant); if (!s || key.length < 2 || /^(twint|revolut|paypal|sumup|cash|card payment|payment|transfer|bargeld|atm)$/.test(key)) return false;
+    const others = txs(s).filter(x => x.id !== rec.id && x.kind === 'expense' && x.category !== rec.category && shopKey(x.merchant || x.desc) === key);
+    if (!others.length) return false;
+    const sid = s.id, to = rec.category, name = cat(s, to).name;
+    toast(`Saved · ${others.length} more from ${rec.merchant}`, () => {
+      const s2 = DB.spaces[sid]; if (!s2) return;
+      const now = Date.now(), before = [];
+      for (const o of others) { const x = s2.tx[o.id]; if (!x || x.deleted || x.category === to) continue; before.push([o.id, x.category]); s2.tx[o.id] = { ...x, category: to, updatedAt: now }; }
+      const recBefore = []; // repeating items of this shop follow too, so new ones don't come back in the old category
+      for (const r of Object.values(s2.recurring || {})) if (!r.deleted && r.kind === 'expense' && r.category !== to && shopKey(r.merchant) === key) { recBefore.push([r.id, r.category]); s2.recurring[r.id] = { ...r, category: to, updatedAt: now }; }
+      if (!before.length && !recBefore.length) { toast('Already done'); return; }
+      saved();
+      toast(before.length ? `Moved ${before.length} to ${name}` : `Repeating ${rec.merchant} now goes to ${name}`, () => {
+        const s3 = DB.spaces[sid]; if (!s3) return; const t2 = Date.now(); let n = 0;
+        for (const [id, c] of before) { const x = s3.tx[id]; if (x && !x.deleted && x.updatedAt === now) { s3.tx[id] = { ...x, category: c, updatedAt: t2 }; n++; } }
+        for (const [id, c] of recBefore) { const r = s3.recurring[id]; if (r && !r.deleted && r.updatedAt === now) s3.recurring[id] = { ...r, category: c, updatedAt: t2 }; }
+        saved(); toast(n === before.length ? 'Put back' : `Put back ${n} · ${before.length - n} changed since, left as they are`);
+      });
+    }, `Move all ${others.length}`);
+    return true;
   }
   function learnRule(s, merchant, category) {
     const match = merchant.toLowerCase().trim();
@@ -1481,7 +1519,7 @@
     const monthTx = all.filter(t => t.date.startsWith(mk)), exp = monthTx.filter(t => t.kind === 'expense');
     const total = sum(exp, 'amount'), income = sum(monthTx.filter(t => t.kind === 'income'), 'amount');
     const prev = sum(all.filter(t => t.kind === 'expense' && t.date.startsWith(shiftMonth(mk, -1))), 'amount');
-    const byCat = {}; exp.forEach(t => byCat[t.category] = (byCat[t.category] || 0) + t.amount);
+    const byCat = {}; exp.forEach(t => { const k = catKey(s, t.category); byCat[k] = (byCat[k] || 0) + t.amount; });
     const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
     const people = ms.map(m => ({ m, paid: sum(exp.filter(t => t.paidBy === m.id), 'amount'), share: sum(exp, t => shares(s, t)[m.id] || 0) }));
     const monthDebts = settleUp(balances(s, exp)), overall = settleUp(balances(s, all));
@@ -1808,7 +1846,17 @@
     share: async () => { const email = $('#shareEmail').value.trim(); if (!/@/.test(email)) return toast('Enter an email'); try { await K.sync.share(space().driveFileId, email, inviteLink(space())); toast('Invite sent to ' + email); $('#shareEmail').value = ''; } catch (e) { toast(e.message); } },
     copyInvite: async () => { const url = inviteLink(space()); if (navigator.share) { try { await navigator.share({ title: 'Join me on EvenSquare', text: 'Our shared finances on EvenSquare:', url }); } catch (_) {} } else { await navigator.clipboard.writeText(url); toast('Invite link copied'); } },
     backup: () => { const s = space(); download(`evensquare-${s.name.replace(/\W+/g, '-')}-${today()}.json`, JSON.stringify(K.exportable(s), null, 1), 'application/json'); },
-    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { let d; try { d = K.clean(JSON.parse(await i.files[0].text())); } catch (_) { throw new Error('Not an EvenSquare backup'); } DB.spaces[d.id] = DB.spaces[d.id] ? mergeKeep(DB.spaces[d.id], d) : d; if (DB.removed) delete DB.removed[d.id]; LOC.activeId = d.id; persist(); persistLoc(); render(); toast('Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
+    restoreBackup: () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { let d; try { d = K.clean(JSON.parse(await i.files[0].text())); } catch (_) { throw new Error('Not an EvenSquare backup'); } // A "My spending" file goes into the private space (fixed id), never becomes the active shared space
+        const mine = d.personal || d.id === 'personal'; if (mine) { d.id = 'personal'; d.personal = true; }
+        if (mine && !sharedSpace()) { toast('Open or join your shared space first, then restore this file'); return; }
+        const owner = mine && d.members.me && d.members.me.name, sh = sharedSpace(), myName = sh ? mem(sh, meId(sh)).name : '';
+        if (owner && myName && owner.toLowerCase() !== myName.toLowerCase() && !confirm(`This file is ${owner}'s private spending. Add it to My spending on this device (${myName})?`)) return;
+        if (!mine && !DB.spaces[d.id] && !Object.values(d.members).some(m => !m.deleted)) { toast('Open this shared space first (join it or sync), then restore this file'); return; }
+        if (mine && !DB.spaces.personal && myName && d.members.me) d.members.me = { ...d.members.me, name: myName }; // the private space carries this device's owner name
+        const n = Object.values(d.tx).filter(t => !t.deleted).length;
+        DB.spaces[d.id] = DB.spaces[d.id] ? mergeKeep(DB.spaces[d.id], d) : d; if (DB.removed) delete DB.removed[d.id];
+        if (mine) location.hash = '#/mine'; else LOC.activeId = d.id;
+        persist(); persistLoc(); scheduleSync(); render(); toast(mine ? `Restored ${n} items to My spending 🔒` : 'Restored ✓'); } catch (e) { toast(e.message); } }; i.click(); },
     deleteSpace: () => { const s = space(); if (prompt(`Type the space name to delete it from this device:\n${s.name}`) !== s.name) return; delete DB.spaces[s.id]; (DB.removed ||= {})[s.id] = Date.now(); LOC.activeId = Object.keys(DB.spaces).find(k => !DB.spaces[k].personal) || null; persist(); persistLoc(); render(); toast('Deleted from this device (Drive file kept)'); },
     exportCsv: () => { const s = space(); const rows = [['Date', 'Time', 'Kind', 'Merchant', 'Description', 'Category', 'Amount', 'Currency', 'Paid by', 'To', 'Split', ...members(s).map(m => 'Share ' + m.name), 'Original amount', 'Original currency', 'Rate', 'Paid with', 'Note']]; txs(s).forEach(t => { const sh = shares(s, t); rows.push([t.date, t.time || '', t.kind, t.merchant, t.desc, t.category ? cat(s, t.category).name : '', t.amount.toFixed(2), s.currency, mem(s, t.paidBy).name, t.toMember ? mem(s, t.toMember).name : '', t.split?.mode || '', ...members(s).map(m => (sh[m.id] || 0).toFixed(2)), t.origCurrency ? (+t.origAmount).toFixed(2) : '', t.origCurrency || '', t.origCurrency ? (t.rate || (t.amount / t.origAmount)).toFixed(4) : '', t.cash ? 'Cash' : '', t.note || '']); }); download(`evensquare-${today()}.csv`, rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); },
     cancelImport: () => { UI.drafts = null; render(); },

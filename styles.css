@@ -241,8 +241,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 #toast.on { opacity: 1; transform: translateX(-50%); }
 #toast.act { padding: 6px 6px 6px 18px; white-space: nowrap; }
 #toast.on.act { pointer-events: auto; }
-.toast-btn { border: 0; background: color-mix(in srgb, var(--bg) 16%, transparent); color: var(--gold-2); font-weight: 600; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; cursor: pointer; transition: background .2s var(--ease), transform .3s var(--spring); }
-.toast-btn:hover { background: color-mix(in srgb, var(--bg) 26%, transparent); } .toast-btn:active { transform: scale(.92); }
+.toast-btn { border: 0; background: var(--bg); color: var(--ink); font-weight: 600; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; cursor: pointer; transition: background .2s var(--ease), transform .3s var(--spring); }
+.toast-btn:hover { background: color-mix(in srgb, var(--bg) 85%, var(--ink)); } .toast-btn:active { transform: scale(.92); }
 .empty { text-align: center; padding: 44px 20px; color: var(--muted); }
 .empty .e-ic { font-size: 34px; margin-bottom: 10px; opacity: .9; }
 .tooltip { position: fixed; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12.5px; padding: 6px 10px; border-radius: 8px; z-index: 70; opacity: 0; transition: opacity .1s; box-shadow: var(--shadow); }

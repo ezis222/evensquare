@@ -5,21 +5,21 @@
 
   // ---------- keyword dictionary (CH / EU focus, EN/DE/FR) ----------
   const KEYWORDS = {
-    groceries: ['migros', 'coop', 'denner', 'lidl', 'aldi', 'volg', 'spar', 'aligro', 'carrefour', 'intermarche', 'intermarché', 'leclerc', 'rewe', 'edeka', 'rimi', 'maxima', 'farmy', 'too good to go', 'manor food', 'coop pronto', 'migrolino', 'avec', 'k kiosk', 'boucherie', 'metzgerei', 'supermarket', 'supermarché', 'grocery', 'épicerie', 'epicerie', 'lebensmittel'],
-    dining: ['restaurant', 'ristorante', 'café', 'cafe', 'coffee', 'starbucks', 'mcdonald', 'burger king', 'kfc', 'subway', 'pizza', 'sushi', 'bistro', 'brasserie', 'boulangerie', 'bakery', 'bäckerei', 'baeckerei', 'uber eats', 'ubereats', 'just eat', 'eat.ch', 'smood', 'deliveroo', 'wolt', 'takeaway', 'kebab', 'tea room', 'tearoom', 'pub', 'bar', 'trattoria', 'pizzeria', 'confiserie', 'auberge', 'gasthaus', 'grill'],
-    transport: ['sbb', 'cff', 'ffs', 'postauto', 'carpostal', 'car postal', 'tpg', 'mobility', 'uber', 'bolt', 'lyft', 'taxi', 'parking', 'parkhaus', 'easypark', 'parkingpay', 'tmr', 'regionalps', 'flixbus', 'bls', 'zvv', 'mbc', 'tl lausanne', 'swisspass', 'funicular', 'funiculaire', 'bus ', 'train'],
-    car: ['shell', 'bp', 'avia', 'esso', 'tamoil', 'agrola', 'socar', 'migrol', 'eni', 'ruedi rüssel', 'tankstelle', 'station service', 'garage', 'vignette', 'car wash', 'carwash', 'lavage', 'pneu', 'reifen', 'tcs', 'strassenverkehrsamt', 'service des automobiles'],
+    groceries: ['agrol', 'narvesen', 'supermercado', 'mercadona', 'top!', 'elvi', 'migros', 'coop', 'denner', 'lidl', 'aldi', 'volg', 'spar', 'aligro', 'carrefour', 'intermarche', 'intermarché', 'leclerc', 'rewe', 'edeka', 'rimi', 'maxima', 'farmy', 'too good to go', 'manor food', 'coop pronto', 'migrolino', 'avec', 'k kiosk', 'boucherie', 'metzgerei', 'supermarket', 'supermarché', 'grocery', 'épicerie', 'epicerie', 'lebensmittel'],
+    dining: ['restaurant', 'ristorante', 'café', 'cafe', 'coffee', 'starbucks', 'mcdonald', 'mcdonalds', 'burger king', 'kfc', 'subway', 'pizza', 'sushi', 'bistro', 'brasserie', 'boulangerie', 'bakery', 'bäckerei', 'baeckerei', 'uber eats', 'ubereats', 'just eat', 'eat.ch', 'smood', 'deliveroo', 'wolt', 'takeaway', 'kebab', 'tea room', 'tearoom', 'pub', 'bar', 'trattoria', 'pizzeria', 'confiserie', 'auberge', 'gasthaus', 'grill'],
+    transport: ['publibike', 'mobilly', 'asfinag', 'trenitalia', 'sbb', 'cff', 'ffs', 'postauto', 'carpostal', 'car postal', 'tpg', 'mobility', 'uber', 'bolt', 'lyft', 'taxi', 'parking', 'parkhaus', 'easypark', 'parkingpay', 'tmr', 'regionalps', 'flixbus', 'bls', 'zvv', 'mbc', 'tl lausanne', 'swisspass', 'funicular', 'funiculaire', 'bus ', 'train'],
+    car: ['virši', 'virsi', 'circle k', 'neste', 'coop tankstelle', 'shell', 'bp', 'avia', 'esso', 'tamoil', 'agrola', 'socar', 'migrol', 'eni', 'ruedi rüssel', 'tankstelle', 'station service', 'garage', 'vignette', 'car wash', 'carwash', 'lavage', 'pneu', 'reifen', 'tcs', 'strassenverkehrsamt', 'service des automobiles'],
     telecom: ['swisscom', 'salt', 'sunrise', 'wingo', 'yallo', 'upc', 'iway', 'init7', 'm-budget mobile', 'quickline', 'netplus', 'lebara', 'lyca', 'digital republic'],
     utilities: ['oiken', 'romande energie', 'ewz', 'bkw', 'sig', 'esr', 'groupe e', 'serafe', 'billag', 'electricity', 'electricite', 'électricité', 'strom', 'gaz', 'gas', 'wasser', 'eau', 'energie', 'energy', 'services industriels'],
     housing: ['rent', 'miete', 'loyer', 'régie', 'regie', 'immobilier', 'immobilien', 'hypothek', 'mortgage', 'nebenkosten', 'charges', 'verwaltung', 'gérance', 'gerance', 'ppe'],
     insurance: ['assura', 'css', 'helsana', 'swica', 'groupe mutuel', 'sanitas', 'visana', 'concordia', 'kpt', 'atupri', 'sympany', 'axa', 'allianz', 'zurich insurance', 'zurich versicherung', 'generali', 'baloise', 'mobilière', 'mobiliere', 'mobiliar', 'vaudoise', 'helvetia', 'smile', 'tcs assurance', 'insurance', 'versicherung', 'assurance'],
-    health: ['pharmacie', 'apotheke', 'pharmacy', 'amavita', 'sun store', 'sunstore', 'benu', 'coop vitality', 'doctor', 'arzt', 'médecin', 'medecin', 'dentist', 'zahnarzt', 'dentiste', 'hospital', 'hôpital', 'hopital', 'spital', 'clinic', 'clinique', 'klinik', 'optic', 'fielmann', 'visilab', 'physio', 'drogerie', 'droguerie', 'medbase'],
-    shopping: ['amazon', 'galaxus', 'digitec', 'zalando', 'h&m', 'zara', 'manor', 'interdiscount', 'media markt', 'mediamarkt', 'fust', 'decathlon', 'ochsner', 'aliexpress', 'temu', 'shein', 'ebay', 'ricardo', 'tutti', 'apple store', 'uniqlo', 'c&a', 'globus', 'brack', 'microspot', 'nike', 'adidas', 'vögele', 'chicorée', 'bershka', 'mango', 'dosenbach', 'kiabi', 'tchibo', 'müller', 'dm drogerie', 'nespresso', 'fnac', 'pull & bear'],
-    home: ['ikea', 'jumbo', 'hornbach', 'bauhaus', 'obi', 'do it', 'conforama', 'pfister', 'micasa', 'landi', 'coop bau', 'depot', 'maisons du monde', 'interio', 'lipo', 'qualipet garten', 'brico', 'otto\'s', 'ottos'],
-    leisure: ['cinema', 'cinéma', 'kino', 'pathe', 'pathé', 'ticketcorner', 'starticket', 'eventfrog', 'fitness', 'gym', 'activ fitness', 'basefit', 'update fitness', 'ski', 'téléverbier', 'remontées', 'remontees', 'bergbahn', 'skipass', 'piscine', 'swimming', 'hallenbad', 'museum', 'musée', 'concert', 'golf', 'steam', 'playstation', 'nintendo', 'xbox', 'bowling', 'escape', 'cma', 'zoo', 'theatre', 'théâtre', 'theater'],
-    travel: ['booking.com', 'airbnb', 'hotel', 'hôtel', 'easyjet', 'swiss int', 'swiss air', 'lufthansa', 'ryanair', 'wizz', 'airbaltic', 'air baltic', 'expedia', 'trivago', 'hostel', 'hostelworld', 'sixt', 'hertz', 'europcar', 'avis', 'edelweiss', 'airport', 'flughafen', 'aéroport', 'aeroport', 'trip.com', 'agoda', 'hotels.com', 'tui'],
+    health: ['aptieka', 'apotheka', 'slimnīca', 'klinika', 'gulbja', 'veselības', 'veselibas', 'pharmacie', 'apotheke', 'pharmacy', 'amavita', 'sun store', 'sunstore', 'benu', 'coop vitality', 'doctor', 'arzt', 'médecin', 'medecin', 'dentist', 'zahnarzt', 'dentiste', 'hospital', 'hôpital', 'hopital', 'spital', 'clinic', 'clinique', 'klinik', 'optic', 'fielmann', 'visilab', 'physio', 'drogerie', 'droguerie', 'medbase'],
+    shopping: ['gifi', 'pepco', 'jysk', 'tezenis', 'intimissimi', 'about you', 'ovs', 'claire\'s', 'amazon', 'galaxus', 'digitec', 'zalando', 'h&m', 'zara', 'manor', 'interdiscount', 'media markt', 'mediamarkt', 'fust', 'decathlon', 'ochsner', 'aliexpress', 'temu', 'shein', 'ebay', 'ricardo', 'tutti', 'apple store', 'uniqlo', 'c&a', 'globus', 'brack', 'microspot', 'nike', 'adidas', 'vögele', 'chicorée', 'bershka', 'mango', 'dosenbach', 'kiabi', 'tchibo', 'müller', 'dm drogerie', 'nespresso', 'fnac', 'pull & bear'],
+    home: ['maxibazar', 'ikea', 'jumbo', 'hornbach', 'bauhaus', 'obi', 'do it', 'conforama', 'pfister', 'micasa', 'landi', 'coop bau', 'depot', 'maisons du monde', 'interio', 'lipo', 'qualipet garten', 'brico', 'otto\'s', 'ottos'],
+    leisure: ['biļešu paradīze', 'bilesu paradize', 'kids fun park', 'skypark', 'cinema', 'cinéma', 'kino', 'pathe', 'pathé', 'ticketcorner', 'starticket', 'eventfrog', 'fitness', 'gym', 'activ fitness', 'basefit', 'update fitness', 'ski', 'téléverbier', 'remontées', 'remontees', 'bergbahn', 'skipass', 'piscine', 'swimming', 'hallenbad', 'museum', 'musée', 'concert', 'golf', 'steam', 'playstation', 'nintendo', 'xbox', 'bowling', 'escape', 'cma', 'zoo', 'theatre', 'théâtre', 'theater'],
+    travel: ['pestana', 'dorint', 'autograph collection', 'campanile', 'aena', 'booking.com', 'airbnb', 'hotel', 'hôtel', 'easyjet', 'swiss int', 'swiss air', 'lufthansa', 'ryanair', 'wizz', 'airbaltic', 'air baltic', 'expedia', 'trivago', 'hostel', 'hostelworld', 'sixt', 'hertz', 'europcar', 'avis', 'edelweiss', 'airport', 'flughafen', 'aéroport', 'aeroport', 'trip.com', 'agoda', 'hotels.com', 'tui'],
     subscriptions: ['netflix', 'spotify', 'disney', 'apple.com', 'icloud', 'google storage', 'google one', 'youtube', 'amazon prime', 'prime video', 'chatgpt', 'openai', 'anthropic', 'claude.ai', 'microsoft', 'adobe', 'dropbox', 'patreon', 'audible', 'dazn', 'zattoo', 'teleboy', 'blue+', 'canva', 'notion', 'midjourney', 'github'],
-    kids: ['kita', 'crèche', 'creche', 'krippe', 'école', 'ecole', 'schule', 'smyths', 'franz carl weber', 'babywalz', 'vertbaudet', 'toys', 'spielwaren', 'jouets', 'nanny', 'garderie', 'uape'],
+    kids: ['lillydoo', 'pampers', 'okaïdi', 'okaidi', 'kita', 'crèche', 'creche', 'krippe', 'école', 'ecole', 'schule', 'smyths', 'franz carl weber', 'babywalz', 'vertbaudet', 'toys', 'spielwaren', 'jouets', 'nanny', 'garderie', 'uape'],
     pets: ['fressnapf', 'qualipet', 'tierarzt', 'vétérinaire', 'veterinaire', 'vet ', 'zooplus', 'animalerie', 'zoohandlung'],
     gifts: ['gift', 'geschenk', 'cadeau', 'florist', 'fleuriste', 'fleurs', 'blumen', 'interflora', 'fleurop'],
     taxes: ['tax', 'steuer', 'impôt', 'impot', 'kontoführung', 'kontofuehrung', 'frais de tenue', 'account fee', 'gebühr', 'gebuehr', 'frais', 'commission', 'amende', 'busse', 'bussgeld', 'serafe'],
@@ -31,7 +31,9 @@
   const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const L = 'a-z0-9à-ÿ';
   const wordRe = w => new RegExp('(^|[^' + L + '])' + reEsc(w.trim()) + '($|[^' + L + '])', 'i');
-  const COMPILED = Object.entries(KEYWORDS).map(([cat, words]) => [cat, words.map(wordRe)]);
+  // place words (airport…) are weak: they only win when no shop/brand word matches ('Migros Flughafen' stays groceries)
+  const WEAK = new Set(['airport', 'flughafen', 'aéroport', 'aeroport']);
+  const COMPILED = Object.entries(KEYWORDS).flatMap(([cat, words]) => words.map(w => [cat, wordRe(w), WEAK.has(w) ? 0.5 : w.trim().length]));
   const INCOME_RE = INCOME_WORDS.map(wordRe);
   const INTERNAL_RE = INTERNAL_WORDS.map(wordRe);
 
@@ -136,8 +138,11 @@
     const rules = Object.values(space.rules || {}).filter(r => !r.deleted && r.match).sort((a, b) => b.match.length - a.match.length);
     for (const r of rules) if (text.includes(r.match.toLowerCase())) return r.category;
     if (amount > 0) return 'income';
-    for (const [cat, res] of COMPILED) if (res.some(re => re.test(text))) return space.categories[cat] && !space.categories[cat].deleted ? cat : 'other';
-    return 'other';
+    // the longest matching keyword wins, so 'coop tankstelle' (car) beats 'coop' (groceries)
+    let best = null, len = 0;
+    for (const [cat, re, n] of COMPILED) if (n > len && re.test(text)) { best = cat; len = n; }
+    if (!best) return 'other';
+    return K.foldCat ? K.foldCat(space, best) : space.categories[best] && !space.categories[best].deleted ? best : 'other';
   }
   const isInternal = (text, type) => ['TOPUP', 'EXCHANGE'].includes(String(type || '').toUpperCase().replace(/[\s_-]/g, '')) || INTERNAL_RE.some(re => re.test(text));
   const isIncomeWord = text => INCOME_RE.some(re => re.test(text));

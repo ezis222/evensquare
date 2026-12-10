@@ -11,7 +11,7 @@
  */
 
 var ES_VERSION = 1;
-var SH = { buy: 'Purchases', sum: 'Summary', snap: '_sync', cfg: '_config' };
+var SH = { buy: 'Purchases', sum: 'Summary', snap: '_sync', cfg: '_config', chart: '_charts' };
 var HEAD = ['Date', 'Year', 'Month', 'What', 'Amount', 'My share', 'Currency', 'Category', 'Paid by', 'Private', 'Note', 'ID'];
 var NCOL = HEAD.length;
 var COL = { date: 0, year: 1, month: 2, what: 3, amount: 4, share: 5, cur: 6, cat: 7, paid: 8, priv: 9, note: 10, id: 11 };
@@ -330,22 +330,40 @@ function haveKey_(r, fmt) {
 function sameTyped_(r, f, from) { return (r.id === '' || r.id === from) && r.f.date === f.date && r.f.what === f.what && r.f.amount === f.amount; }
 
 // Summary tab: who owes whom + my spending per category by month and by year.
-function summary_(shared, priv, cfg, stamp) {
-  var me = cfg.me, ms = members_(shared), grid = [], bold = [], money = [];
-  var row = function (a) { grid.push(a); return grid.length; };
-  var all = live_(shared.tx);
-  var debts = settleUp_(balances_(shared, all)), cur = shared.currency || 'CHF';
-  bold.push(row(['Who owes whom']));
-  if (!debts.length) row(['All square ✓']);
-  debts.forEach(function (d) {
-    var from = d.from === me ? 'You owe' : memberName_(shared, d.from) + ' owes';
-    var to = d.to === me ? 'you' : memberName_(shared, d.to);
-    row([from + ' ' + to + ' ' + cur + ' ' + d.amount.toFixed(2)]);
-  });
-  row(['Updated ' + stamp + ' · same numbers as the app']);
-  row(['']);
+// summary_ only decides WHAT goes where (cells, styles, chart specs); drawSummary_ (Google glue) paints it.
+var MON_ = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var UI_ = { ink: '#0f1613', ink2: '#4a504c', muted: '#8a8981', accent: '#0f3d32', bar: '#1d5c4b', soft: '#f1eee7', paper: '#fffefb', band: '#f6f4ef', grid: '#ece8df',
+  line: '#d9d3c6', good: '#1c7a4c', goodSoft: '#def0e5', bad: '#b4433a', badSoft: '#f7e3df' };
+var PAL_ = ['#1d5c4b', '#c8a96a', '#2a78d6', '#eb6834', '#e87ba4', '#6250d6', '#1baf7a', '#b8b3a7'];
+var DASH = { cols: 12, colW: 92, cardRow: 4, chartRow: 8, chartRows: 16 };
 
-  // per month: shared spending, who paid, payments, how my balance moved
+function monLabel_(k) { return MON_[+k.slice(5, 7) - 1] + ' ' + k.slice(2, 4); }
+function addMonths_(k, n) { var y = +k.slice(0, 4), m = +k.slice(5, 7) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + pad_(m + 1); }
+function money_(cur, n) {
+  var p = Math.abs(r2_(n)).toFixed(2).split('.');
+  return (n < -0.004 ? '-' : '') + cur + ' ' + p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + p[1];
+}
+function names_(list) { return list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1]; }
+
+function summary_(shared, priv, cfg, stamp, today) {
+  var me = cfg.me, ms = members_(shared), cur = shared.currency || 'CHF', all = live_(shared.tx);
+  var G = [], F = [], D = [], charts = [];
+  var put = function (grid, r, c, v) { while (grid.length < r) grid.push([]); var row = grid[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; };
+  var st = function (r, c, nr, nc, k, x) { F.push({ r: r, c: c, nr: nr, nc: nc, k: k, x: x || null }); };
+  var who = function (id) { return id === me ? 'You' : memberName_(shared, id); };
+  var thisM = today.slice(0, 7), thisY = today.slice(0, 4), lastM = addMonths_(thisM, -1);
+
+  // ---- numbers ----
+  // what I spent: my share of shared + my private, per month / year, and per category
+  var spend = {}, cats = {};
+  var add = function (date, cat, v) {
+    if (!v) return;
+    [date.slice(0, 7), date.slice(0, 4)].forEach(function (k) { spend[k] = (spend[k] || 0) + v; var o = cats[k] || (cats[k] = {}); o[cat] = (o[cat] || 0) + v; });
+  };
+  all.forEach(function (t) { if (t.kind === 'expense') add(t.date, catName_(shared, t.category), shares_(shared, t)[me] || 0); });
+  if (priv) live_(priv.tx).forEach(function (t) { if (t.kind === 'expense') add(t.date, catName_(priv, t.category), t.amount); });
+
+  // shared, per month: who paid, paid back, how my balance moved
   var months = {};
   all.forEach(function (t) {
     var m = t.date.slice(0, 7), o = months[m] || (months[m] = { total: 0, paid: {}, pay: 0, list: [] });
@@ -353,45 +371,102 @@ function summary_(shared, priv, cfg, stamp) {
     if (t.kind === 'expense') { o.total += t.amount; o.paid[t.paidBy] = (o.paid[t.paidBy] || 0) + t.amount; }
     else if (t.kind === 'transfer') o.pay += t.amount;
   });
-  var keys = Object.keys(months).sort(), run = 0, lines = [];
-  keys.forEach(function (m) {
-    var o = months[m], d = balances_(shared, o.list)[me] || 0; run += d;
-    lines.push([m].concat([r2_(o.total)], ms.map(function (x) { return r2_(o.paid[x.id] || 0); }), [r2_(o.pay), r2_(d), r2_(run)]));
+  var mKeys = Object.keys(months).sort(), run = 0, balAt = {}, lines = [];
+  mKeys.forEach(function (m) {
+    var o = months[m], d = balances_(shared, o.list)[me] || 0; run += d; balAt[m] = run;
+    lines.push({ m: m, cells: [r2_(o.total)].concat(ms.map(function (x) { return r2_(o.paid[x.id] || 0); }), [r2_(o.pay), r2_(d), r2_(run)]) });
   });
-  bold.push(row(['Shared, per month']));
-  bold.push(row(['Month', 'Shared spending'].concat(ms.map(function (x) { return (x.id === me ? 'You' : x.name) + ' paid'; }), ['Paid back', 'Change for you', 'Balance (+ = owed to you)'])));
-  var top = grid.length + 1;
-  lines.reverse().forEach(function (l) { row(["'" + l[0]].concat(l.slice(1))); });
-  if (lines.length) money.push([top, 2, lines.length, ms.length + 4]);
-  row(['']);
 
-  // my spending (my share of shared + my private) per category
-  var spend = {}, catTot = {};
-  var add = function (date, name, v) {
-    if (!v) return;
-    [date.slice(0, 7), date.slice(0, 4)].forEach(function (k) { var o = spend[k] || (spend[k] = {}); o[name] = (o[name] || 0) + v; });
-    catTot[name] = (catTot[name] || 0) + v;
+  // chart window: the last 12 months up to this month (not before the first purchase)
+  var firstM = Object.keys(spend).filter(function (k) { return k.length === 7; }).concat(mKeys).sort()[0] || thisM;
+  var endM = thisM, startM = addMonths_(endM, -11); if (firstM > startM) startM = firstM < endM ? firstM : endM;
+  var win = []; for (var k = startM; k <= endM; k = addMonths_(k, 1)) win.push(k);
+
+  // ---- header + cards ----
+  put(G, 1, 1, 'Summary'); st(1, 1, 1, 6, 'title');
+  put(G, 2, 1, 'Updated ' + stamp + ' · same numbers as the app · amounts in ' + cur); st(2, 1, 1, 8, 'muted');
+
+  var card = function (i, label, big, sub, tone) {
+    var c = 1 + i * 3, r = DASH.cardRow;
+    put(G, r, c, "'" + label); put(G, r + 1, c, "'" + big); put(G, r + 2, c, "'" + sub); // ' = always text
+    st(r, c, 3, 3, 'card', tone || 'plain');
   };
-  all.forEach(function (t) { if (t.kind === 'expense') add(t.date, catName_(shared, t.category), shares_(shared, t)[me] || 0); });
-  if (priv) live_(priv.tx).forEach(function (t) { if (t.kind === 'expense') add(t.date, catName_(priv, t.category), t.amount); });
-  var catList = Object.keys(catTot).sort(function (a, b) { return catTot[b] - catTot[a]; });
-  var table = function (title, len) {
-    bold.push(row([title]));
-    bold.push(row(['Period', 'Total'].concat(catList)));
-    var ks = Object.keys(spend).filter(function (k) { return k.length === len; }).sort().reverse(), t0 = grid.length + 1;
-    ks.forEach(function (k) {
-      var o = spend[k], tot = catList.reduce(function (a, c) { return a + (o[c] || 0); }, 0);
-      row(["'" + k, r2_(tot)].concat(catList.map(function (c) { return o[c] ? r2_(o[c]) : ''; })));
+  var net = balances_(shared, all), debts = settleUp_(net), mine = r2_(net[me] || 0);
+  if (mine > 0.004) card(0, 'WHO OWES WHOM', money_(cur, mine), names_(debts.filter(function (d) { return d.to === me; }).map(function (d) { return who(d.from); })) + (debts.filter(function (d) { return d.to === me; }).length > 1 ? ' owe you' : ' owes you'), 'good');
+  else if (mine < -0.004) card(0, 'WHO OWES WHOM', money_(cur, -mine), 'You owe ' + names_(debts.filter(function (d) { return d.from === me; }).map(function (d) { return who(d.to); })), 'bad');
+  else card(0, 'WHO OWES WHOM', 'All square ✓', debts.length ? debts.map(function (d) { return who(d.from) + ' → ' + who(d.to) + ' ' + money_(cur, d.amount); }).join(' · ') : 'Nobody owes anything', 'good');
+
+  card(1, 'YOU SPENT · ' + monLabel_(thisM).toUpperCase(), money_(cur, spend[thisM] || 0), monLabel_(lastM) + ': ' + money_(cur, spend[lastM] || 0));
+
+  var yStart = firstM.slice(0, 4) === thisY ? +firstM.slice(5, 7) : 1, nMon = Math.max(1, +thisM.slice(5, 7) - yStart + 1);
+  card(2, 'YOU SPENT · ' + thisY, money_(cur, spend[thisY] || 0), '≈ ' + money_(cur, (spend[thisY] || 0) / nMon) + ' a month');
+
+  var Y = spend[thisY] ? thisY : (Object.keys(spend).filter(function (x) { return x.length === 4; }).sort().pop() || thisY);
+  var yc = cats[Y] || {}, cl = Object.keys(yc).filter(function (c) { return yc[c] > 0.004; }).sort(function (a, b) { return yc[b] - yc[a]; });
+  if (cl.length) card(3, 'TOP CATEGORY · ' + Y, cl[0], money_(cur, yc[cl[0]]) + (spend[Y] > 0.004 ? ' · ' + Math.round(100 * yc[cl[0]] / spend[Y]) + '% of ' + Y : ''));
+  else card(3, 'TOP CATEGORY', '—', 'No spending yet');
+
+  // ---- chart data (hidden _charts tab) + chart specs ----
+  var dc = 1, block = function (head, rows) {
+    var c0 = dc;
+    head.forEach(function (h, j) { put(D, 1, c0 + j, "'" + h); });
+    rows.forEach(function (r, i) { r.forEach(function (v, j) { put(D, i + 2, c0 + j, v); }); });
+    dc += head.length + 1;
+    return [1, c0, rows.length + 1, head.length];
+  };
+  var R0 = DASH.chartRow, R1 = DASH.chartRow + DASH.chartRows + 1;
+  charts.push({ type: 'column', title: 'What you spent, per month', at: [R0, 1], colors: [UI_.bar],
+    range: block(['Month', 'You spent'], win.map(function (m) { return ["'" + monLabel_(m), r2_(spend[m] || 0)]; })) });
+
+  var top = cl.slice(0, 6), rest = cl.slice(6).reduce(function (a, c) { return a + yc[c]; }, 0);
+  var pie = top.map(function (c) { return ["'" + c, r2_(yc[c])]; }); if (rest > 0.004) pie.push(['Everything else', r2_(rest)]);
+  if (!pie.length) pie.push(['Nothing yet', 0]);
+  charts.push({ type: 'pie', title: 'Where your money went · ' + Y, at: [R0, 7], colors: PAL_, range: block(['Category', 'Spent'], pie) });
+
+  charts.push({ type: 'stacked', title: 'Who paid for shared things', at: [R1, 1], colors: PAL_,
+    range: block(['Month'].concat(ms.map(function (x) { return who(x.id); })), win.map(function (m) {
+      var o = months[m]; return ["'" + monLabel_(m)].concat(ms.map(function (x) { return o ? r2_(o.paid[x.id] || 0) : 0; }));
+    })) });
+
+  var carry = 0, bk = 0;
+  charts.push({ type: 'line', title: 'Your balance (+ = owed to you)', at: [R1, 7], colors: [UI_.bar],
+    range: block(['Month', 'Balance'], win.map(function (m) {
+      while (bk < mKeys.length && mKeys[bk] <= m) carry = balAt[mKeys[bk++]];
+      return ["'" + monLabel_(m), r2_(carry)];
+    })) });
+
+  // ---- tables below the charts ----
+  var r = R1 + DASH.chartRows + 2;
+  var table = function (title, head, rows, moneyFrom, signedCols) {
+    put(G, r, 1, title); st(r, 1, 1, Math.max(6, head.length), 'section'); r++;
+    head.forEach(function (h, j) { put(G, r, 1 + j, "'" + h); }); st(r, 1, 1, head.length, 'head'); r++;
+    if (!rows.length) { put(G, r, 1, 'Nothing yet'); st(r, 1, 1, 3, 'muted'); r += 2; return; }
+    rows.forEach(function (row, i) { row.forEach(function (v, j) { put(G, r + i, 1 + j, v); }); });
+    st(r, 1, rows.length, head.length, 'body');
+    st(r, moneyFrom, rows.length, head.length - moneyFrom + 1, 'money');
+    (signedCols || []).forEach(function (c) { st(r, c, rows.length, 1, 'signed'); });
+    r += rows.length + 1;
+  };
+  var n = ms.length;
+  table('Shared, per month', ['Month', 'Shared spending'].concat(ms.map(function (x) { return who(x.id) + ' paid'; }), ['Paid back', 'Change for you', 'Balance (+ = owed to you)']),
+    lines.slice().reverse().map(function (l) { return ["'" + monLabel_(l.m)].concat(l.cells); }), 2, [n + 4, n + 5]);
+
+  var catList = Object.keys(cats).reduce(function (acc, p) { Object.keys(cats[p]).forEach(function (c) { if (acc.indexOf(c) < 0) acc.push(c); }); return acc; }, []);
+  var catTot = {}; Object.keys(cats).filter(function (p) { return p.length === 4; }).forEach(function (p) { Object.keys(cats[p]).forEach(function (c) { catTot[c] = (catTot[c] || 0) + cats[p][c]; }); });
+  catList.sort(function (a, b) { return (catTot[b] || 0) - (catTot[a] || 0); });
+  var catRows = function (len, label) {
+    return Object.keys(spend).filter(function (p) { return p.length === len; }).sort().reverse().map(function (p) {
+      return ["'" + label(p), r2_(spend[p])].concat(catList.map(function (c) { return cats[p][c] ? r2_(cats[p][c]) : ''; }));
     });
-    if (ks.length) money.push([t0, 2, ks.length, catList.length + 1]);
   };
-  table('What you spent per category, by month (your share of shared + your private)', 7);
-  row(['']);
-  table('What you spent per category, by year', 4);
+  table('Your spending by category, per month (your share of shared + your private)', ['Month', 'Total'].concat(catList), catRows(7, monLabel_), 2);
+  table('Your spending by category, per year', ['Year', 'Total'].concat(catList), catRows(4, function (p) { return p; }), 2);
 
-  var w = grid.reduce(function (a, r) { return Math.max(a, r.length); }, 1);
-  grid = grid.map(function (r) { while (r.length < w) r.push(''); return r; });
-  return { grid: grid, bold: bold, money: money };
+  var w = Math.max(DASH.cols, G.reduce(function (a, x) { return Math.max(a, x.length); }, 1));
+  G = G.map(function (x) { x = x.slice(); while (x.length < w) x.push(''); return x; });
+  var dw = D.reduce(function (a, x) { return Math.max(a, x.length); }, 1);
+  D = D.map(function (x) { x = x.slice(); while (x.length < dw) x.push(''); return x; });
+  return { grid: G, styles: F, data: D, charts: charts };
 }
 
 // =====================================================================================================
@@ -419,7 +494,7 @@ function setup() {
   var sum = ss.getSheetByName(SH.sum) || ss.insertSheet(SH.sum, 1);
   var snap = ss.getSheetByName(SH.snap) || ss.insertSheet(SH.snap);
   snap.hideSheet();
-  ss.getSheets().forEach(function (s) { if ([SH.buy, SH.sum, SH.snap, SH.cfg].indexOf(s.getName()) < 0 && s.getLastRow() === 0) ss.deleteSheet(s); });
+  ss.getSheets().forEach(function (s) { if ([SH.buy, SH.sum, SH.snap, SH.cfg, SH.chart].indexOf(s.getName()) < 0 && s.getLastRow() === 0) ss.deleteSheet(s); });
 
   buy.getRange(1, 1, 1, NCOL).setValues([HEAD]).setFontWeight('bold').setBackground('#eef1ec');
   buy.setFrozenRows(1);
@@ -506,6 +581,87 @@ function filterViews_(ss, buy) {
     Sheets.Spreadsheets.batchUpdate({ requests: reqs }, id);
     return true;
   } catch (e) { console.warn('Filter views skipped: ' + e); return false; }
+}
+
+function drawSummary_(ss, out) {
+  var was = ss.getActiveSheet(); // inserting a tab makes it active: put the person back afterwards
+  var sum = ss.getSheetByName(SH.sum) || ss.insertSheet(SH.sum, 1);
+  var dat = ss.getSheetByName(SH.chart) || ss.insertSheet(SH.chart);
+  if (was && ss.getActiveSheet().getName() !== was.getName()) ss.setActiveSheet(was);
+  var G = out.grid, W = G[0].length;
+  ensureRows_(sum, G.length + 5);
+  sum.getCharts().forEach(function (c) { sum.removeChart(c); });
+  if (sum.getMaxColumns() < W) sum.insertColumnsAfter(sum.getMaxColumns(), W - sum.getMaxColumns());
+  var whole = sum.getRange(1, 1, sum.getMaxRows(), sum.getMaxColumns());
+  whole.breakApart(); sum.clear();
+  whole.setFontColor(UI_.ink).setVerticalAlignment('middle');
+  sum.getRange(1, 1, G.length, W).setValues(G);
+  sum.setHiddenGridlines(true);
+  for (var c = 1; c <= W; c++) sum.setColumnWidth(c, DASH.colW);
+  sum.setRowHeight(1, 40); sum.setRowHeight(3, 10);
+  sum.setRowHeights(DASH.cardRow, 3, 26); sum.setRowHeight(DASH.cardRow + 1, 40); sum.setRowHeight(DASH.cardRow + 3, 14);
+
+  out.styles.forEach(function (s) {
+    var g = sum.getRange(s.r, s.c, s.nr, s.nc);
+    if (s.k === 'title') g.setFontSize(20).setFontWeight('bold').setFontColor(UI_.accent);
+    else if (s.k === 'muted') g.setFontSize(9).setFontColor(UI_.muted);
+    else if (s.k === 'section') g.setFontSize(12).setFontWeight('bold').setFontColor(UI_.accent)
+      .setBorder(null, null, true, null, null, null, UI_.line, SpreadsheetApp.BorderStyle.SOLID);
+    else if (s.k === 'head') g.setBackground(UI_.accent).setFontColor('#f7f2e6').setFontWeight('bold').setFontSize(9).setWrap(true);
+    else if (s.k === 'body') {
+      var bg = []; for (var i = 0; i < s.nr; i++) { var row = []; for (var j = 0; j < s.nc; j++) row.push(i % 2 ? UI_.band : UI_.paper); bg.push(row); }
+      g.setBackgrounds(bg).setFontSize(10);
+      sum.getRange(s.r, s.c, s.nr, 1).setFontWeight('bold');
+    }
+    else if (s.k === 'money') g.setNumberFormat('#,##0.00');
+    else if (s.k === 'signed') g.setNumberFormat('+#,##0.00;-#,##0.00;0.00').setFontWeight('bold');
+    else if (s.k === 'card') {
+      var bgc = s.x === 'good' ? UI_.goodSoft : s.x === 'bad' ? UI_.badSoft : UI_.soft, ink = s.x === 'good' ? UI_.good : s.x === 'bad' ? UI_.bad : UI_.ink;
+      g.setBackground(bgc).setBorder(true, true, true, true, null, null, '#ffffff', SpreadsheetApp.BorderStyle.SOLID_THICK);
+      for (var k = 0; k < 3; k++) sum.getRange(s.r + k, s.c, 1, s.nc).merge().setHorizontalAlignment('left');
+      sum.getRange(s.r, s.c).setFontSize(8).setFontWeight('bold').setFontColor(UI_.muted).setVerticalAlignment('bottom');
+      sum.getRange(s.r + 1, s.c).setFontSize(18).setFontWeight('bold').setFontColor(ink);
+      sum.getRange(s.r + 2, s.c).setFontSize(9).setFontColor(UI_.ink2).setVerticalAlignment('top');
+    }
+  });
+  // signed balance cells: green when owed to you, red when you owe
+  sum.clearConditionalFormatRules();
+  sum.setConditionalFormatRules(out.styles.filter(function (s) { return s.k === 'signed'; }).reduce(function (acc, s) {
+    var g = sum.getRange(s.r, s.c, s.nr, s.nc);
+    acc.push(SpreadsheetApp.newConditionalFormatRule().whenNumberGreaterThan(0.004).setFontColor(UI_.good).setRanges([g]).build());
+    acc.push(SpreadsheetApp.newConditionalFormatRule().whenNumberLessThan(-0.004).setFontColor(UI_.bad).setRanges([g]).build());
+    return acc;
+  }, []));
+
+  // chart data lives on the hidden _charts tab
+  dat.clear();
+  if (out.data.length) dat.getRange(1, 1, out.data.length, out.data[0].length).setValues(out.data);
+  if (!dat.isSheetHidden()) dat.hideSheet();
+
+  var cw = DASH.colW * 6 - 10, ch = DASH.chartRows * 21 - 6;
+  out.charts.forEach(function (spec) {
+    var b = sum.newChart();
+    b = spec.type === 'pie' ? b.asPieChart() : spec.type === 'line' ? b.asLineChart() : b.asColumnChart();
+    if (spec.type === 'stacked') b.setStacked();
+    b.addRange(dat.getRange(spec.range[0], spec.range[1], spec.range[2], spec.range[3]))
+      .setNumHeaders(1)
+      .setPosition(spec.at[0], spec.at[1], 4, 0)
+      .setOption('title', spec.title)
+      .setOption('titleTextStyle', { color: UI_.ink, fontSize: 13, bold: true })
+      .setOption('width', cw).setOption('height', ch)
+      .setOption('backgroundColor', { fill: UI_.paper, stroke: UI_.grid, strokeWidth: 1 })
+      .setOption('colors', spec.colors);
+    if (spec.type === 'pie') b.setOption('pieHole', 0.55).setOption('pieSliceText', 'percentage').setOption('legend', { position: 'right', textStyle: { color: UI_.ink2, fontSize: 10 } })
+      .setOption('pieSliceBorderColor', UI_.paper);
+    else {
+      b.setOption('legend', { position: spec.type === 'stacked' ? 'top' : 'none', textStyle: { color: UI_.ink2, fontSize: 10 } })
+        .setOption('vAxis', { format: '#,##0', gridlines: { color: UI_.grid }, minorGridlines: { count: 0 }, textStyle: { color: UI_.muted, fontSize: 9 } })
+        .setOption('hAxis', { textStyle: { color: UI_.muted, fontSize: 9 } })
+        .setOption('bar', { groupWidth: '62%' });
+      if (spec.type === 'line') b.setOption('curveType', 'function').setOption('pointSize', 5).setOption('lineWidth', 3);
+    }
+    sum.insertChart(b.build());
+  });
 }
 
 function fileAt_(id) { var f = DriveApp.getFileById(id); return { at: f.getLastUpdated().getTime(), file: f }; }
@@ -645,16 +801,10 @@ function syncLocked_(force) {
   if (oldN > snapVals.length) snapSheet.getRange(snapVals.length + 1, 1, oldN - snapVals.length, 3).clearContent();
 
   // summary only when the data changed
-  var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([want, live_(shared.tx).length])));
+  var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([want, live_(shared.tx).length, fmt(new Date()).slice(0, 7), DASH])));
   if (force || hash !== props.getProperty('sumHash')) {
-    var sum = ss.getSheetByName(SH.sum) || ss.insertSheet(SH.sum, 1);
-    var out = summary_(shared, priv, cfg, Utilities.formatDate(new Date(), tz, 'dd.MM.yyyy HH:mm'));
-    sum.clear();
-    sum.getRange(1, 1, out.grid.length, out.grid[0].length).setValues(out.grid);
-    out.bold.forEach(function (r) { sum.getRange(r, 1, 1, out.grid[0].length).setFontWeight('bold'); });
-    out.money.forEach(function (m) { sum.getRange(m[0], m[1], m[2], m[3]).setNumberFormat('#,##0.00'); });
-    sum.getRange(1, 1).setFontSize(13);
-    props.setProperty('sumHash', hash);
+    try { drawSummary_(ss, summary_(shared, priv, cfg, Utilities.formatDate(new Date(), tz, 'dd.MM.yyyy HH:mm'), fmt(new Date()))); props.setProperty('sumHash', hash); }
+    catch (e) { console.warn('Summary: ' + e); ss.toast('The Summary tab could not be drawn: ' + e, 'EvenSquare', 10); }
   }
 
   // remember the files' versions so the minute check can skip quietly

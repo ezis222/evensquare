@@ -34,6 +34,8 @@ function cellIn(v) {
   }
   return v;
 }
+const chain = () => new Proxy(function () {}, { get: (_, k) => (k === 'then' ? undefined : chain), apply: () => chain() });
+const loose = o => new Proxy(o, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' ? chain() : undefined) });
 function makeSheet(name) {
   let rows = [], maxRows = 1000, hidden = false; const sh = {
     name, calls: 0, get rows() { return rows; },
@@ -51,18 +53,20 @@ function makeSheet(name) {
     getFilter: () => ({ remove() {} }), getProtections: () => [],
     edit(r, c, v) { rows[r - 1] = rows[r - 1] || []; rows[r - 1][c - 1] = cellIn(v); }, // what a person typing does
     deleteRowByPerson(r) { rows.splice(r - 1, 1); },
+    getMaxColumns: () => 26, getCharts: () => charts, removeChart: c => charts.splice(charts.indexOf(c), 1), insertChart: c => charts.push(c), isSheetHidden: () => hidden,
   };
+  const charts = []; sh.charts = charts;
   function rng(r, c, nr, nc) {
-    const R = {
+    let P; const R = {
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => { const x = rows[r - 1 + i]; const v = x ? x[c - 1 + j] : undefined; return v === undefined ? '' : v; })),
-      setValues: vals => { sh.calls++; vals.forEach((row, i) => { rows[r - 1 + i] = rows[r - 1 + i] || []; row.forEach((v, j) => { rows[r - 1 + i][c - 1 + j] = cellIn(v); }); }); return R; },
-      clearContent: () => { for (let i = 0; i < nr; i++) if (rows[r - 1 + i]) for (let j = 0; j < nc; j++) rows[r - 1 + i][c - 1 + j] = ''; return R; },
-      setNumberFormat: () => R, setFontColor: () => R, setFontWeight: () => R, setBackground: () => R, setDataValidation: () => R, setFontSize: () => R,
-      createFilter: () => R, protect: () => ({ setDescription: () => ({ setWarningOnly: () => {} }) }),
+      setValues: vals => { sh.calls++; vals.forEach((row, i) => { rows[r - 1 + i] = rows[r - 1 + i] || []; row.forEach((v, j) => { rows[r - 1 + i][c - 1 + j] = cellIn(v); }); }); return P; },
+      clearContent: () => { for (let i = 0; i < nr; i++) if (rows[r - 1 + i]) for (let j = 0; j < nc; j++) rows[r - 1 + i][c - 1 + j] = ''; return P; },
+      setNumberFormat: () => P, setFontColor: () => P, setFontWeight: () => P, setBackground: () => P, setDataValidation: () => P, setFontSize: () => P,
+      createFilter: () => P, protect: () => ({ setDescription: () => ({ setWarningOnly: () => {} }) }),
     };
-    return R;
+    return (P = loose(R));
   }
-  return sh;
+  return loose(sh);
 }
 function makeEnv(drive, cfgRows) {
   const sheets = {}; const toasts = [];
@@ -71,14 +75,14 @@ function makeEnv(drive, cfgRows) {
   const props = {}, cache = {};
   const ss = {
     getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = makeSheet(n)), getSheets: () => Object.values(sheets), deleteSheet() {},
-    getSpreadsheetTimeZone: () => 'UTC', setSpreadsheetLocale() {}, setActiveSheet() {}, getId: () => 'ss', toast: m => toasts.push(m),
+    getSpreadsheetTimeZone: () => 'UTC', setSpreadsheetLocale() {}, setActiveSheet() {}, getActiveSheet: () => sheets.Purchases, getId: () => 'ss', toast: m => toasts.push(m),
   };
   let n = 0;
   const ctx = {
     console, JSON, Math, Date, Object, String, Number, Array, RegExp, isFinite, isNaN, parseFloat,
     SpreadsheetApp: {
       getActive: () => ss, getUi: () => ({ createMenu: () => ({ addItem() { return this; }, addToUi() {} }) }),
-      ProtectionType: { RANGE: 'RANGE' },
+      ProtectionType: { RANGE: 'RANGE' }, BorderStyle: {}, newConditionalFormatRule: chain,
       newDataValidation: () => { const b = { requireValueInList: () => b, requireCheckbox: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; },
     },
     DriveApp: drive.api,
@@ -153,8 +157,11 @@ test('setup fills each Sheet: shared + own private only, oldest first, shares ri
 test('summary: who owes whom matches app maths', () => {
   const { eddie, ieva } = world();
   // Eddie paid 40+1800, Ieva 100 → each owes half: Eddie net = 1840-970 = 870; Ieva paid back 20 → Eddie net 850
-  assert.match(eddie.sheets.Summary.rows[1][0], /Ieva owes you CHF 850\.00/);
-  assert.match(ieva.sheets.Summary.rows[1][0], /You owe Eddie CHF 850\.00/);
+  const card = env => env.sheets.Summary.rows.slice(3, 6).map(r => r[0]);
+  assert.deepStrictEqual(card(eddie), ['WHO OWES WHOM', 'CHF 850.00', 'Ieva owes you']);
+  assert.deepStrictEqual(card(ieva), ['WHO OWES WHOM', 'CHF 850.00', 'You owe Eddie']);
+  assert.strictEqual(eddie.sheets.Summary.charts.length, 4);
+  assert.ok(!eddie.toasts.some(m => /could not be drawn/.test(m)), eddie.toasts.join(' | '));
 });
 
 test('no changes → no writes to Drive or Sheet', () => {

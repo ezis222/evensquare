@@ -440,7 +440,7 @@
     clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(false), delay);
   }
   // one sync at a time: overlapping runs could each create a Drive file for a new space
-  let syncRun = null;
+  let syncRun = null, sheetLooked = false;
   function syncNow(interactive) {
     if (syncRun) return syncRun;
     return (syncRun = runSync(interactive).finally(() => { syncRun = null; }));
@@ -464,6 +464,8 @@
       }
       if (runRecurring()) again = true;
       persist(); setSync('ok');
+      // the Sheet made on another device: find it in Drive once per app start, so "Open my Sheet" shows here too
+      if (!LOC.sheetId && !sheetLooked) { sheetLooked = true; try { const sid = await K.sync.findSheet(); if (sid) { LOC.sheetId = sid; persistLoc(); renderShell(); } } catch (e) { console.warn('findSheet', e); } }
       if (again) scheduleSync(1000);
       softRender();
     } catch (e) { console.warn(e); if (e.needsAuth) setSync('idle'); else { setSync('err', e.message); if (interactive) toast(e.message); } }

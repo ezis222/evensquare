@@ -980,15 +980,15 @@
     const steps = [
       `<a class="btn sm primary" href="${esc(sheetUrl(LOC.sheetId))}" target="_blank" rel="noopener">Open my Sheet</a> (easiest on a computer)`,
       'In the Sheet: menu <b>Extensions → Apps Script</b>.',
-      `Delete the few lines already there and paste the script: <button class="btn sm" data-act="sheetCopy">Copy script</button>`,
-      'On the left, next to <b>Services</b>, click <b>+</b>, choose <b>Google Sheets API</b>, click <b>Add</b>. (This adds the ready filter views: This month, Last month, This year…)',
+      `Select everything already there (<b>Ctrl+A</b> / <b>⌘A</b>), delete it and paste the script: <button class="btn sm" data-act="sheetCopy">Copy script</button>`,
       'Click 💾 <b>Save</b>. At the top pick <b>setup</b> and click <b>Run</b>.',
       'Google asks for permission: choose your account → <b>Advanced</b> → <b>Go to … (unsafe)</b> → <b>Allow</b>. Google shows this warning for every personal script; this one is your own copy and only talks to your EvenSquare files.',
       'Back in the Sheet it fills in within a minute. Done: from now on it keeps itself in sync.',
     ];
     openModal(`<div class="modal-h"><h2>Set up your Sheet</h2><button class="btn icon" data-act="close" aria-label="Close">${icon('x')}</button></div>
       <ol style="margin:0;padding-left:20px;line-height:1.7;display:flex;flex-direction:column;gap:6px">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
-      <p class="small muted" style="margin:12px 0 0">In the Sheet: tick <b>Private</b> to make a purchase yours, delete a row to delete it, type a new row (Date, What, Amount) to add one. Filter views: <b>Data → Filter views</b>.</p>`);
+      <p class="small muted" style="margin:12px 0 0"><b>Updating a Sheet you already have?</b> Same steps: paste the new script over the old one, Save, then run <b>setup</b> again (or in the Sheet: <b>EvenSquare → Set up again</b>). Nothing is lost: the tabs are rebuilt from your Drive files.</p>
+      <p class="small muted" style="margin:8px 0 0">In the Sheet: row 1 picks a Year / Month, the gold row adds a purchase (What + Amount), tick <b>Private</b> to move it to your Private tab, delete a row to delete it. Settle up on the Summary tab.</p>`);
   }
   async function sheetCreate(btn) {
     const sh = sharedSpace();

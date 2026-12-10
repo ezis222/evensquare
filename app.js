@@ -54,7 +54,7 @@
     share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 4.6a3.2 3.2 0 0 1 0 6.2M21 20a6 6 0 0 0-3.6-5.5"/>',
-    check: '<path d="M20 6 9 17l-5-5"/>', lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>', lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', eyeOff: '<path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.1M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M14.1 14.1a3 3 0 0 1-4.2-4.2M3 3l18 18"/>', arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   };
   const icon = n => `<svg class="i" viewBox="0 0 24 24">${IC[n]}</svg>`;
 
@@ -410,7 +410,7 @@
     for (const [c, v] of Object.entries(s.rates && typeof s.rates === 'object' ? s.rates : {})) if (RX.cur.test(c) && Number.isFinite(+v)) out.rates[c] = +v;
     if (out.driveFileId != null && !RX.file.test(String(out.driveFileId))) out.driveFileId = null;
     out.members = coll(s.members, m => ({ ...m, name: str(m.name, 60) || '?', color: RX.color.test(m.color) ? m.color : '--s1', order: num(m.order) || 0 }));
-    out.categories = coll(s.categories, c => ({ ...c, name: str(c.name, 60) || 'Other', icon: str(c.icon, 8).replace(/[<>&"'`]/g, ''), order: num(c.order) || 0 }));
+    out.categories = coll(s.categories, c => ({ ...c, name: str(c.name, 60) || 'Other', icon: str(c.icon, 8).replace(/[<>&"'`]/g, ''), order: num(c.order) || 0, hidden: c.hidden === true || undefined }));
     out.rules = coll(s.rules, r => ({ ...r, match: str(r.match, 120), category: idOr(r.category) }));
     const cleanSplit = sp => sp && typeof sp === 'object' ? { mode: MODES.includes(sp.mode) ? sp.mode : 'equal', members: (Array.isArray(sp.members) ? sp.members : []).filter(x => RX.id.test(String(x))).map(String),
       parts: Object.fromEntries(Object.entries(sp.parts && typeof sp.parts === 'object' ? sp.parts : {}).filter(([k, v]) => RX.id.test(k) && Number.isFinite(+v)).map(([k, v]) => [k, +v])) } : null;
@@ -635,10 +635,14 @@
       </div>`;
   }
   function mineItems(p) {
-    const out = txs(p).filter(t => t.kind === 'expense').map(t => ({ date: t.date, amount: t.amount, category: t.category, src: 'p' }));
+    const out = txs(p).filter(t => t.kind === 'expense' && !hidCat(p, t.category)).map(t => ({ date: t.date, amount: t.amount, category: t.category, src: 'p' }));
     Object.values(DB.spaces).filter(x => !x.personal).forEach(sh => { const me = meId(sh); txs(sh).filter(t => t.kind === 'expense').forEach(t => { const v = shares(sh, t)[me] || 0; if (v > 0.004) out.push({ date: t.date, amount: v, category: t.category, src: 's' }); }); });
     return out;
   }
+  // hidden My spending categories: left out of Mine and Analytics until the eye is tapped (UI.peek, not saved: hidden again on reopen)
+  const hidCat = (sp, id) => !UI.peek && !!(sp && sp.personal && sp.categories[id] && sp.categories[id].hidden && !sp.categories[id].deleted);
+  const hidList = () => { const p = DB.spaces.personal; return p ? Object.values(p.categories).filter(c => c.hidden && !c.deleted) : []; };
+  const peekBtn = () => hidList().length ? `<button class="btn icon sm peek ${UI.peek ? 'on' : ''}" data-act="peek" aria-pressed="${!!UI.peek}" aria-label="${UI.peek ? 'Hide' : 'Show'} hidden categories" title="${UI.peek ? 'Hide' : 'Show'} ${esc(hidList().map(c => c.name).join(', '))}">${icon(UI.peek ? 'eye' : 'eyeOff')}</button>` : '';
   const catAny = (p, id) => [p.categories[id], sharedSpace()?.categories[id]].find(c => c && !c.deleted) || { name: 'Other', icon: '📦' };
   function vMine(p) {
     const all = UI.mineShared === false ? mineItems(p).filter(x => x.src === 'p') : mineItems(p);
@@ -651,7 +655,7 @@
     const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]), maxCat = catRows[0] ? catRows[0][1] : 1;
     const months = Array.from({ length: 12 }, (_, i) => shiftMonth(viewMonth, i - 11));
     UI.mineSeries = { months, p: months.map(mk => sum(all.filter(x => x.src === 'p' && x.date.startsWith(mk)), 'amount')), s: incl ? months.map(mk => sum(all.filter(x => x.src === 's' && x.date.startsWith(mk)), 'amount')) : null };
-    const list = txs(p), mGroups = {}; list.slice(0, 600).forEach(t => (mGroups[t.date] = mGroups[t.date] || []).push(t));
+    const list = txs(p).filter(t => !hidCat(p, t.category)), mGroups = {}; list.slice(0, 600).forEach(t => (mGroups[t.date] = mGroups[t.date] || []).push(t));
     return `<div class="page-head"><div><h1>My spending</h1><div class="sub">🔒 Private — only you see this, on your devices. ${esc(members(p)[0].name)}</div></div>${monthSwitch()}</div>
       <div class="grid g-3-2" style="margin-bottom:16px">
         <div class="card hero"><div class="label">${incl ? 'Everything I spent' : 'Personal spending'} · ${monthLabel(viewMonth)}</div><div class="big">${fmt(total)}</div>
@@ -666,7 +670,7 @@
         <div class="card kpi"><div class="label">Top category</div><div class="value" style="font-size:22px">${catRows[0] ? catAny(p, catRows[0][0]).icon + ' ' + esc(catAny(p, catRows[0][0]).name) : '—'}</div><div class="delta muted">${catRows[0] ? fmt(catRows[0][1]) : ''}</div></div>
       </div>
       <div class="grid g-2" style="margin-bottom:16px">
-        <div class="card"><div class="card-h"><h3>Where my money went</h3></div>
+        <div class="card"><div class="card-h"><h3>Where my money went</h3>${peekBtn()}</div>
           ${catRows.length ? `<div class="hbars">${catRows.slice(0, 9).map(([c, v]) => `<div class="hbar" data-tip="${esc(catAny(p, c).name)}: ${fmt(v)} · ${Math.round(v / total * 100)}%"><span class="n">${catAny(p, c).icon} ${esc(catAny(p, c).name)}</span><span class="track"><span class="fill" style="display:block;width:${(v / maxCat * 100).toFixed(1)}%"></span></span><span class="v">${fmt0(v)}</span></div>`).join('')}</div>` : `<div class="empty"><div class="e-ic">🔒</div>Nothing this month.</div>`}</div>
         <div class="card"><div class="card-h"><h3>Last 12 months</h3><div class="legend"><span><i style="background:var(--s1)"></i>Personal</span>${incl ? '<span><i style="background:var(--s3)"></i>My share of shared</span>' : ''}</div></div>
           <div class="chart-box"><canvas id="chMine" aria-label="My spending, last 12 months"></canvas></div></div>
@@ -929,6 +933,9 @@
 
       <div class="card"><div class="card-h"><h3>Categories</h3><button class="btn sm" data-act="addCat">${icon('plus')} Add</button></div>
         <div class="chips">${cats(s).map(c => `<button class="chip" data-act="editCat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div></div>
+      ${DB.spaces.personal && !s.personal ? `<div class="card"><div class="card-h"><h3>My spending categories</h3><span class="muted small">🔒 private</span></div>
+        <div class="chips">${cats(DB.spaces.personal).map(c => `<button class="chip ${c.hidden ? 'hid' : ''}" data-act="editCat" data-sp="personal" data-id="${c.id}">${c.icon} ${esc(c.name)}${c.hidden ? icon('eyeOff') : ''}</button>`).join('')}</div>
+        ${hidList().length ? '<p class="muted small" style="margin:10px 0 0">Hidden ones stay out of My spending and Analytics. Tap the eye there to peek.</p>' : ''}</div>` : ''}
 
       <div class="card"><div class="card-h"><h3>Learned rules</h3><span class="muted small">${rules.length}</span></div>
         ${rules.length ? `<div style="max-height:260px;overflow:auto">${rules.map(r => `<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span>“${esc(r.match)}” → ${cat(s, r.category).icon} ${esc(cat(s, r.category).name)}</span><button class="btn icon sm" data-act="delRule" data-id="${r.id}">${icon('x')}</button></div>`).join('')}</div>` : '<p class="muted small" style="margin:0">When you change a category, EvenSquare remembers it for next imports.</p>'}</div>
@@ -1077,7 +1084,7 @@
     const known = id => liveCat(sh, id) || liveCat(p, id) ? id : 'other';
     const add = (t, amount, src, s) => out.push({ id: t.id, date: t.date, amount, full: t.amount, cat: known(t.category), merchant: String(t.merchant || t.desc || '').trim(), paidBy: t.paidBy, src, sp: s.id });
     if (AN.src !== 'mine' && sh) txs(sh).forEach(t => { if (t.kind === 'expense') add(t, t.amount, 's', sh); });
-    if (AN.src !== 'shared' && p) txs(p).forEach(t => { if (t.kind === 'expense') add(t, t.amount, 'p', p); });
+    if (AN.src !== 'shared' && p) txs(p).forEach(t => { if (t.kind === 'expense' && !hidCat(p, t.category)) add(t, t.amount, 'p', p); });
     if (AN.src === 'mine') Object.values(DB.spaces).filter(x => !x.personal).forEach(s => { const me = meId(s); txs(s).forEach(t => { if (t.kind !== 'expense') return; const v = shares(s, t)[me] || 0; if (Math.abs(v) > 0.004) add(t, r2(v), 'm', s); }); });
     return out;
   }
@@ -1319,7 +1326,7 @@
         <p class="muted small" style="margin:8px 0 0">Coloured bar = paid · grey bar = their share.</p></div>`;
     }
 
-    return `<div class="page-head an-head"><div><a class="an-back" href="#/dashboard">${icon('left')}<span>${esc(s.name)}</span></a><h1>Analytics</h1><div class="sub">${esc(perLabel(from, to))} · ${esc(srcNote)}</div></div></div>
+    return `<div class="page-head an-head"><div><a class="an-back" href="#/dashboard">${icon('left')}<span>${esc(s.name)}</span></a><h1>Analytics</h1><div class="sub">${esc(perLabel(from, to))} · ${esc(srcNote)}</div></div>${AN.src !== 'shared' ? peekBtn() : ''}</div>
       <div class="an-bar"><div class="an-scroll"><div class="an-pills">${srcSeg}<span class="an-sep"></span>${R.map(([v, l]) => `<button class="chip ${AN.range === v ? 'on' : ''}" data-act="anRange" data-v="${v}">${l}</button>`).join('')}</div></div>
         ${AN.range === 'custom' ? `<div class="row an-pick"><input class="input" type="date" id="anFrom" value="${esc(from)}" aria-label="From"><span class="muted">to</span><input class="input" type="date" id="anTo" value="${esc(to)}" aria-label="To"></div>` : ''}
         ${picked ? `<div class="an-focus">Showing ${selN} of ${catIds.length} categor${catIds.length === 1 ? 'y' : 'ies'}${selN <= 3 ? ': ' + esc(AN.sel.filter(c => catIds.includes(c)).map(c => anCat(c).name).join(', ')) : ''} <button class="lnk" data-act="anCatAll">Show all</button></div>` : ''}</div>
@@ -1618,12 +1625,14 @@
     ['Money & bills', '💰💵💳🧾🛡️📈🏦📄📶📞🔁🪙💸🧮⚖️📅'],
     ['Other', '📦🏷️⭐✨🔔🎉🌍🌱🔮🧩🎯🪄❓💬🚀🛠️'],
   ].map(([n, str]) => [n, [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(str)].map(x => x.segment)]);
-  function openCat(c) {
+  function openCat(c, sp) {
     const isNew = !c; c = c || { id: null, name: '', icon: '🏷️' };
+    const canHide = sp === 'personal' && !isNew && c.id !== 'income';
     openModal(`<div class="modal-h"><h2>${isNew ? 'New' : 'Edit'} category</h2><button class="btn icon" data-act="close">${icon('x')}</button></div>
       <div class="stack"><div class="row"><input class="input" id="cIcon" value="${esc(c.icon)}" style="width:70px;text-align:center;font-size:20px" maxlength="8" aria-label="Icon"><input class="input" id="cName" value="${esc(c.name)}" placeholder="Name" style="flex:1" autofocus></div>
       <div class="emoji-pick" aria-label="Choose an icon">${EMOJI_GROUPS.map(([n, list]) => `<div class="emoji-grp"><span>${n}</span><div>${list.map(e => `<button type="button" class="emoji ${e === c.icon ? 'on' : ''}" data-act="pickIcon" data-v="${e}" aria-label="${e}">${e}</button>`).join('')}</div></div>`).join('')}</div>
-      <div class="row" style="justify-content:space-between">${!isNew && !['other', 'income'].includes(c.id) ? `<button class="btn danger" data-act="cDelete" data-id="${c.id}">${icon('trash')} Delete</button>` : '<span></span>'}<button class="btn primary" data-act="cSave" data-id="${c.id || ''}">Save</button></div></div>`);
+      ${canHide ? `<label class="hide-sw"><input type="checkbox" id="cHide" ${c.hidden ? 'checked' : ''}><span>${icon('eyeOff')} Hide in My spending</span><small class="muted">Only shows when you tap the eye</small></label>` : ''}
+      <div class="row" style="justify-content:space-between">${!isNew && !['other', 'income'].includes(c.id) ? `<button class="btn danger" data-act="cDelete" data-sp="${sp || ''}" data-id="${c.id}">${icon('trash')} Delete</button>` : '<span></span>'}<button class="btn primary" data-act="cSave" data-sp="${sp || ''}" data-id="${c.id || ''}">Save</button></div></div>`);
   }
 
   // Monthly summary: one page to print / save as PDF, or copy as text for a chat message
@@ -1952,10 +1961,13 @@
     addMember: () => { const name = prompt('Name'); if (!name) return; mutate(s => { const id = uid(); s.members[id] = { id, name: name.trim(), color: MEMBER_VARS[Object.keys(s.members).length % 8], order: Object.keys(s.members).length, updatedAt: Date.now() }; }); },
     delMember: el => { const s = space(), id = el.dataset.id; const used = txs(s).some(t => t.paidBy === id || t.toMember === id); if (!confirm(used ? 'This person has transactions. Hide them from lists? (history is kept)' : 'Remove this person?')) return; mutate(s => { s.members[id] = { ...s.members[id], deleted: true, updatedAt: Date.now() }; }); },
     addCat: () => openCat(null),
-    editCat: el => openCat(space().categories[el.dataset.id]),
+    editCat: el => el.dataset.sp === 'personal' ? openCat(DB.spaces.personal && DB.spaces.personal.categories[el.dataset.id], 'personal') : openCat(space().categories[el.dataset.id]),
+    peek: () => { UI.peek = !UI.peek; render(); toast(UI.peek ? 'Showing hidden categories' : 'Hidden again'); },
     pickIcon: el => { $('#cIcon').value = el.dataset.v; modalDirty = true; $$('.emoji').forEach(b => b.classList.toggle('on', b === el)); },
-    cSave: el => { const name = $('#cName').value.trim(); if (!name) return toast('Name it'); const ic = $('#cIcon').value.trim() || '🏷️'; mutate(s => { const id = el.dataset.id || uid(); s.categories[id] = { ...(s.categories[id] || { order: Object.keys(s.categories).length }), id, name, icon: ic, updatedAt: Date.now() }; }); closeModal(); },
-    cDelete: el => { if (!confirm('Delete category? Its transactions move to Other.')) return; const id = el.dataset.id; mutate(s => { const t = Date.now(); s.categories[id] = { ...s.categories[id], deleted: true, updatedAt: t }; Object.values(s.tx).forEach(x => { if (x.category === id) { x.category = 'other'; x.updatedAt = t; } }); }); closeModal(); },
+    cSave: el => { const name = $('#cName').value.trim(); if (!name) return toast('Name it'); const ic = $('#cIcon').value.trim() || '🏷️', hb = $('#cHide');
+      const edit = s => { const id = el.dataset.id || uid(), c = { ...(s.categories[id] || { order: Object.keys(s.categories).length }), id, name, icon: ic, updatedAt: Date.now() }; if (hb) { if (hb.checked) c.hidden = true; else delete c.hidden; } s.categories[id] = c; };
+      if (el.dataset.sp === 'personal') { if (!DB.spaces.personal) return; edit(DB.spaces.personal); saved(); } else mutate(edit); closeModal(); },
+    cDelete: el => { if (!confirm('Delete category? Its transactions move to Other.')) return; const id = el.dataset.id; (el.dataset.sp === 'personal' ? f => { if (DB.spaces.personal) { f(DB.spaces.personal); saved(); } } : mutate)(s => { const t = Date.now(); s.categories[id] = { ...s.categories[id], deleted: true, updatedAt: t }; Object.values(s.tx).forEach(x => { if (x.category === id) { x.category = 'other'; x.updatedAt = t; } }); }); closeModal(); },
     delRule: el => mutate(s => { s.rules[el.dataset.id] = { ...s.rules[el.dataset.id], deleted: true, updatedAt: Date.now() }; }),
     theme: el => { LOC.theme = el.dataset.v; persistLoc(); applyTheme(); render(); },
     saveClientId: () => { const v = $('#clientIdIn').value.trim(); if (!/apps\.googleusercontent\.com$/.test(v)) return toast('That does not look like a Client ID'); localStorage.setItem('evensquare.clientId', v); render(); },

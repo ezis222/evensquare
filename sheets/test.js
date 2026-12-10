@@ -565,6 +565,23 @@ test('settle up: a Drive error keeps the request for the next run', () => {
   assert.strictEqual(pays.length, 1); assert.strictEqual(pays[0].amount, 100); assert.ok(!eddie.props.settleReq);
 });
 
+test('hidden My spending category: kept on Private tab (filtered), left out of Summary, back when unhidden', () => {
+  const { drive, eddie } = world();
+  const summaryHas15 = () => JSON.stringify(eddie.sheets.Summary.rows).includes('15');
+  const pe = drive.get('PE'); pe.categories.other = { ...pe.categories.other, hidden: true, updatedAt: 200 }; drive.put('PE', pe);
+  eddie.ctx.sync_(true);
+  assert.strictEqual(eddie.ctx.PropertiesService.getDocumentProperties().getProperty('hidCats'), '["Other"]');
+  assert.deepStrictEqual(ids(eddie, eddie.pv), ['p1'], 'the row stays in the Sheet (only the filter hides it)');
+  const s = eddie.ctx.summary_(drive.get('S'), drive.get('PE'), { me: 'E', meName: 'Eddie' }, 'x', '2026-11-30');
+  const s2 = eddie.ctx.summary_(drive.get('S'), { ...drive.get('PE'), categories: { ...drive.get('PE').categories, other: { ...pe.categories.other, hidden: false } } }, { me: 'E', meName: 'Eddie' }, 'x', '2026-11-30');
+  assert.notStrictEqual(JSON.stringify(s), JSON.stringify(s2), 'Summary changes when hidden');
+  assert.ok(!JSON.stringify(s.grid || s).includes('Kiosk'));
+  const pe2 = drive.get('PE'); delete pe2.categories.other.hidden; pe2.categories.other.updatedAt = 300; drive.put('PE', pe2);
+  eddie.ctx.sync_(true);
+  assert.strictEqual(eddie.ctx.PropertiesService.getDocumentProperties().getProperty('hidCats'), '[]');
+  assert.deepStrictEqual(ids(eddie, eddie.pv), ['p1']);
+});
+
 test('old Sheet after the code update: asks for Set up again, then rebuilds without deleting anything', () => {
   const { drive, eddie } = world();
   delete eddie.props.layout; const before = drive.files.S.content;

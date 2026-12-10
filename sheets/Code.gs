@@ -112,6 +112,9 @@ function settleUp_(net) {
   return out;
 }
 
+// My spending categories hidden in the app: left out of the Private tab (filter) and the Summary
+function hidNames_(priv) { return priv ? live_(priv.categories).filter(function (c) { return c.hidden === true; }).map(function (c) { return c.name; }).sort() : []; }
+function hidCat_(priv, id) { var c = priv && priv.categories && priv.categories[id]; return !!(c && !c.deleted && c.hidden === true); }
 function catName_(s, id) { var c = s && s.categories && s.categories[id]; return c && !c.deleted ? c.name : 'Other'; }
 function catId_(s, name) {
   var n = lc_(name);
@@ -428,7 +431,7 @@ function summary_(shared, priv, cfg, stamp, today, extra) {
     [date.slice(0, 7), date.slice(0, 4)].forEach(function (k) { spend[k] = (spend[k] || 0) + v; var o = cats[k] || (cats[k] = {}); o[cat] = (o[cat] || 0) + v; });
   };
   all.forEach(function (t) { if (t.kind === 'expense') add(t.date, catName_(shared, t.category), shares_(shared, t)[me] || 0); });
-  if (priv) live_(priv.tx).forEach(function (t) { if (t.kind === 'expense') add(t.date, catName_(priv, t.category), t.amount); });
+  if (priv) live_(priv.tx).forEach(function (t) { if (t.kind === 'expense' && !hidCat_(priv, t.category)) add(t.date, catName_(priv, t.category), t.amount); });
 
   // shared, per month: who paid, paid back, how my balance moved
   var months = {};
@@ -714,6 +717,11 @@ function applyPick_(sh, T) {
   var formula = pickFormula_(T, v[0], v[1]);
   if (formula) f.setColumnFilterCriteria(T.c.id + 1, SpreadsheetApp.newFilterCriteria().whenFormulaSatisfied(formula).build());
   else f.removeColumnFilterCriteria(T.c.id + 1);
+  if (T.key === 'priv') { // hidden categories (set in the app) stay out of sight
+    var hid = JSON.parse(PropertiesService.getDocumentProperties().getProperty('hidCats') || '[]');
+    if (hid.length) f.setColumnFilterCriteria(T.c.cat + 1, SpreadsheetApp.newFilterCriteria().setHiddenValues(hid).build());
+    else f.removeColumnFilterCriteria(T.c.cat + 1);
+  }
 }
 
 // the tab's rows from the typing row down, without the empty rows at the end
@@ -960,6 +968,8 @@ function syncLocked_(force) {
   S = readFile_(cfg.sharedFileId); if (P) P = readFile_(cfg.privateFileId);
 
   var shared = S.data, priv = P ? P.data : null;
+  var hidJ = JSON.stringify(hidNames_(priv)), hidChanged = hidJ !== (props.getProperty('hidCats') || '[]');
+  if (hidChanged) props.setProperty('hidCats', hidJ);
   // records written in the last minutes that another writer may have overwritten: put them back (newer wins anyway)
   var lost = { s: false, p: false };
   ['s', 'p'].forEach(function (k) {
@@ -1067,7 +1077,7 @@ function syncLocked_(force) {
     runs_(writes).forEach(function (run) {
       x.sh.getRange(TOP.entry + run[0][0], 1, run.length, T.n).setValues(run.map(function (w) { return w[1]; }));
     });
-    if (writes.length || force) {
+    if (writes.length || force || (hidChanged && T.key === 'priv')) {
       changedSheet = true;
       monthLines_(x.sh, T, D.map(function (d) { return d.row ? d.row.f.date.slice(0, 7) : ''; }), x.rows.length);
       dropdowns_(x.sh, T, shared, priv, years);
@@ -1086,7 +1096,7 @@ function syncLocked_(force) {
   }
 
   // summary only when the data changed
-  var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([want, live_(shared.tx).length, fmt(new Date()).slice(0, 7), DASH, Object.keys(trash).sort()])));
+  var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([want, live_(shared.tx).length, fmt(new Date()).slice(0, 7), DASH, Object.keys(trash).sort(), hidJ])));
   if (force || hash !== props.getProperty('sumHash')) {
     var payTrash = Object.keys(trash).filter(function (id) { var x = trash[id], t = shared.tx[id]; return x.src === 's' && x.rec && x.rec.kind === 'transfer' && (!t || t.deleted); }).map(function (id) { return trash[id].rec; });
     try {

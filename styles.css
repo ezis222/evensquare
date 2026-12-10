@@ -602,3 +602,16 @@ main.enter .an-wdb span { animation: growY .8s var(--ease-out) both .2s; }
 .ask-l1 .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-a { display: flex; gap: 6px; flex-shrink: 0; }
 @media (max-width: 480px) { .ask-row { flex-wrap: wrap; } .ask-a { width: 100%; } .ask-a .btn { flex: 1; justify-content: center; } }
+
+/* hidden My spending categories: tiny eye to peek, hide switch in the category editor */
+.btn.peek { color: var(--muted); }
+.btn.peek.on { color: var(--accent); }
+.chip.hid { opacity: .55; }
+.chip.hid .i { width: 14px; height: 14px; }
+.hide-sw { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; cursor: pointer; }
+.hide-sw input { width: 18px; height: 18px; accent-color: var(--accent); grid-row: span 2; }
+.hide-sw span { display: inline-flex; gap: 6px; align-items: center; font-weight: 500; }
+.hide-sw span .i { width: 16px; height: 16px; }
+.hide-sw small { grid-column: 2; }
+.an-head { position: relative; }
+.an-head > .peek { position: absolute; top: 0; right: 0; }

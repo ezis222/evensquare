@@ -50,7 +50,7 @@ function makeSheet(name) {
     getDataRange: () => rng(1, 1, Math.max(1, sh.getLastRow()), Math.max(1, ...rows.map(r => (r || []).length))),
     clearContents: () => { rows = []; }, clear: () => { rows = []; },
     hideSheet: () => { hidden = true; return sh; }, hideColumns() {}, setFrozenRows() {}, setColumnWidth() {},
-    getFilter: () => ({ remove() {} }), getProtections: () => [],
+    getFilter: () => loose({ remove() {} }), getProtections: () => [],
     edit(r, c, v) { rows[r - 1] = rows[r - 1] || []; rows[r - 1][c - 1] = cellIn(v); }, // what a person typing does
     deleteRowByPerson(r) { rows.splice(r - 1, 1); },
     getMaxColumns: () => 26, getCharts: () => charts, removeChart: c => charts.splice(charts.indexOf(c), 1), insertChart: c => charts.push(c), isSheetHidden: () => hidden,
@@ -61,6 +61,7 @@ function makeSheet(name) {
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => { const x = rows[r - 1 + i]; const v = x ? x[c - 1 + j] : undefined; return v === undefined ? '' : v; })),
       setValues: vals => { sh.calls++; vals.forEach((row, i) => { rows[r - 1 + i] = rows[r - 1 + i] || []; row.forEach((v, j) => { rows[r - 1 + i][c - 1 + j] = cellIn(v); }); }); return P; },
       clearContent: () => { for (let i = 0; i < nr; i++) if (rows[r - 1 + i]) for (let j = 0; j < nc; j++) rows[r - 1 + i][c - 1 + j] = ''; return P; },
+      setValue: v => P.setValues([[v]]),
       setNumberFormat: () => P, setFontColor: () => P, setFontWeight: () => P, setBackground: () => P, setDataValidation: () => P, setFontSize: () => P,
       createFilter: () => P, protect: () => ({ setDescription: () => ({ setWarningOnly: () => {} }) }),
     };
@@ -70,25 +71,25 @@ function makeSheet(name) {
 }
 function makeEnv(drive, cfgRows) {
   const sheets = {}; const toasts = [];
-  ['Purchases', 'Summary', '_sync', '_config'].forEach(n => (sheets[n] = makeSheet(n)));
+  ['Purchases', 'Private', 'Summary', '_sync', '_config'].forEach(n => (sheets[n] = makeSheet(n)));
   cfgRows.forEach((r, i) => sheets._config.edit(i + 1, 1, r[0]) || sheets._config.edit(i + 1, 2, "'" + r[1]));
   const props = {}, cache = {};
   const ss = {
     getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = makeSheet(n)), getSheets: () => Object.values(sheets), deleteSheet() {},
-    getSpreadsheetTimeZone: () => 'UTC', setSpreadsheetLocale() {}, setActiveSheet() {}, getActiveSheet: () => sheets.Purchases, getId: () => 'ss', toast: m => toasts.push(m),
+    getSpreadsheetTimeZone: () => 'UTC', setSpreadsheetLocale() {}, setActiveSheet() {}, moveActiveSheet() {}, getActiveSheet: () => sheets.Purchases, getId: () => 'ss', toast: m => toasts.push(m),
   };
   let n = 0;
   const ctx = {
     console, JSON, Math, Date, Object, String, Number, Array, RegExp, isFinite, isNaN, parseFloat,
     SpreadsheetApp: {
       getActive: () => ss, getUi: () => ({ createMenu: () => ({ addItem() { return this; }, addToUi() {} }) }),
-      ProtectionType: { RANGE: 'RANGE' }, BorderStyle: {}, newConditionalFormatRule: chain,
+      ProtectionType: { RANGE: 'RANGE' }, BorderStyle: {}, BandingTheme: {}, newConditionalFormatRule: chain, newFilterCriteria: chain,
       newDataValidation: () => { const b = { requireValueInList: () => b, requireCheckbox: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; },
     },
     DriveApp: drive.api,
     PropertiesService: { getDocumentProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, setProperties: o => Object.assign(props, o), deleteProperty: k => delete props[k] }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => delete cache[k] }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => { const t = { forSpreadsheet: () => t, onEdit: () => t, onChange: () => t, timeBased: () => t, everyMinutes: () => t, create: () => t }; return t; } },
     Utilities: {
       formatDate: (d, tz, f) => f === 'yyyy-MM-dd' ? d.toISOString().slice(0, 10) : f === 'yyyy' ? String(d.getUTCFullYear()) : d.toISOString(),
@@ -99,7 +100,7 @@ function makeEnv(drive, cfgRows) {
   ctx.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(clock); } static now() { return clock; } };
   vm.createContext(ctx);
   vm.runInContext(SRC, ctx);
-  return { ctx, sheets, props, toasts, buy: sheets.Purchases, cache };
+  return { ctx, sheets, props, toasts, buy: sheets.Purchases, pv: sheets.Private, cache };
 }
 
 // ---------- data ----------
@@ -131,27 +132,49 @@ function world() {
   eddie.ctx.setup(); ieva.ctx.setup();
   return { drive, eddie, ieva };
 }
-const H = { date: 1, year: 2, month: 3, what: 4, amount: 5, share: 6, cur: 7, cat: 8, paid: 9, priv: 10, note: 11, id: 12 };
-const rowOf = (env, id) => { const i = env.buy.rows.findIndex((r, k) => k > 0 && r && r[11] === id); return i < 0 ? null : i + 1; };
-const col = (env, id, k) => env.buy.rows[rowOf(env, id) - 1][H[k] - 1];
-const run = env => { env.ctx.onEditSync({ range: { getSheet: () => ({ getName: () => 'Purchases' }) } }); };
+// columns (1-based) of the two tabs; row 3 = typing row, purchases from row 4
+const H = { date: 1, what: 2, amount: 3, priv: 4, cur: 5, cat: 6, paid: 7, share: 8, note: 9, year: 10, month: 11, id: 12 };
+const HP = { date: 1, what: 2, amount: 3, priv: 4, cur: 5, cat: 6, note: 7, year: 8, month: 9, id: 10 };
+const ENTRY = 3;
+const where = (env, id) => {
+  for (const [sh, h] of [[env.buy, H], [env.pv, HP]]) { const i = sh.rows.findIndex((r, k) => k >= ENTRY - 1 && r && r[h.id - 1] === id); if (i >= 0) return { sh, h, r: i + 1, tab: sh.name }; }
+  return null;
+};
+const rowOf = (env, id) => { const w = where(env, id); return w ? w.r : null; };
+const col = (env, id, k) => { const w = where(env, id); return w.h[k] ? w.sh.rows[w.r - 1][w.h[k] - 1] : undefined; };
+const setCell = (env, id, k, v) => { const w = where(env, id); w.sh.edit(w.r, w.h[k], v); };
+const tabOf = (env, id) => { const w = where(env, id); return w ? w.tab : null; };
+const ids = (env, sh = env.buy) => sh.rows.slice(ENTRY).filter(r => r && r[(sh === env.pv ? HP : H).id - 1]).map(r => r[(sh === env.pv ? HP : H).id - 1]);
+const sheetEv = (name, r1, r2) => ({ range: { getSheet: () => ({ getName: () => name }), ...(r1 ? { getRow: () => r1, getLastRow: () => r2 || r1 } : {}) } });
+const run = (env, name = 'Purchases') => { env.ctx.onEditSync(sheetEv(name)); };
+const typed = (env, name, r) => { env.ctx.onEditSync(sheetEv(name, r)); }; // an edit trigger for a typed cell (starts the typing hold)
 const minute = env => { tick(61000); env.ctx.minuteSync(); };
 let passed = 0;
 const test = (name, fn) => { try { fn(); passed++; console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n', e.stack); process.exitCode = 1; } };
 
 // ---------- tests ----------
-test('setup fills each Sheet: shared + own private only, oldest first, shares right', () => {
+test('setup: shared on Purchases, my own on Private, newest first, shares right', () => {
   const { eddie, ieva } = world();
-  const ids = eddie.buy.rows.slice(1).filter(r => r && r[11]).map(r => r[11]);
-  assert.deepStrictEqual(ids, ['c', 'a', 'b', 'p1']);
-  const iv = ieva.buy.rows.slice(1).filter(r => r && r[11]).map(r => r[11]);
-  assert.deepStrictEqual(iv, ['c', 'a', 'b', 'q1']);
+  assert.deepStrictEqual(ids(eddie), ['b', 'a', 'c']);
+  assert.deepStrictEqual(ids(eddie, eddie.pv), ['p1']);
+  assert.deepStrictEqual(ids(ieva), ['b', 'a', 'c']);
+  assert.deepStrictEqual(ids(ieva, ieva.pv), ['q1']);
   assert.strictEqual(col(eddie, 'c', 'share'), 900);
   assert.strictEqual(col(eddie, 'p1', 'priv'), true);
   assert.strictEqual(col(eddie, 'a', 'priv'), false);
   assert.strictEqual(col(eddie, 'c', 'cat'), 'Home & garden');
   assert.strictEqual(col(eddie, 'b', 'paid'), 'Ieva');
-  assert.strictEqual(col(eddie, 'a', 'year'), 2026);
+  assert.strictEqual(col(eddie, 'a', 'year'), 2026); assert.strictEqual(col(eddie, 'a', 'month'), 11);
+  assert.deepStrictEqual(eddie.buy.rows[1].slice(0, 9), ['Date', 'What', 'Amount', 'Private', 'Currency', 'Category', 'Paid by', 'My share', 'Note']);
+  assert.ok(!eddie.buy.rows[ENTRY - 1] || eddie.buy.rows[ENTRY - 1].every(c => c === '' || c === false || c == null), 'typing row is empty');
+});
+
+test('Year / Month pickers → filter formula', () => {
+  const { ctx } = world().eddie;
+  assert.strictEqual(ctx.pickFormula_(ctx.TABS.buy, 'All years', 'All months'), null);
+  assert.strictEqual(ctx.pickFormula_(ctx.TABS.buy, 2026, 'All months'), '=OR($L3="",$J3=2026)');
+  assert.strictEqual(ctx.pickFormula_(ctx.TABS.buy, 2026, 'April'), '=OR($L3="",AND($J3=2026,$K3=4))');
+  assert.strictEqual(ctx.pickFormula_(ctx.TABS.priv, 'All years', 'April'), '=OR($J3="",$I3=4)');
 });
 
 test('summary: who owes whom matches app maths', () => {
@@ -174,7 +197,7 @@ test('no changes → no writes to Drive or Sheet', () => {
 
 test('edit amount in Sheet → shared file, then Ieva sees it', () => {
   const { drive, eddie, ieva } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.amount, 42.5); tick(); run(eddie);
+  setCell(eddie, 'a', 'amount', 42.5); tick(); run(eddie);
   const t = drive.get('S').tx.a;
   assert.strictEqual(t.amount, 42.5); assert.ok(t.updatedAt > 100);
   assert.strictEqual(col(eddie, 'a', 'share'), 21.25);
@@ -193,30 +216,33 @@ test('remote edit from the app is not mistaken for a Sheet edit', () => {
 
 test('tick Private on my shared purchase → moves to my private file', () => {
   const { drive, eddie, ieva } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.priv, true); tick(); run(eddie);
+  setCell(eddie, 'a', 'priv', true); tick(); run(eddie);
   assert.strictEqual(drive.get('S').tx.a.deleted, true);
   const p = drive.get('PE').tx.a;
   assert.strictEqual(p.paidBy, 'me'); assert.strictEqual(p.split.mode, 'personal'); assert.strictEqual(p.fromSpace, 'us');
-  assert.strictEqual(col(eddie, 'a', 'priv'), true); assert.strictEqual(col(eddie, 'a', 'share'), 40);
+  assert.strictEqual(tabOf(eddie, 'a'), 'Private', 'moved to the Private tab'); assert.strictEqual(col(eddie, 'a', 'priv'), true);
+  assert.deepStrictEqual(ids(eddie), ['b', 'c']); assert.deepStrictEqual(ids(eddie, eddie.pv), ['p1', 'a']);
   minute(ieva);
   assert.strictEqual(rowOf(ieva, 'a'), null, 'gone from Ieva\'s Sheet');
 });
 
 test('tick Private on a purchase Ieva paid → hers alone (personal split), stays visible', () => {
   const { drive, eddie, ieva } = world();
-  eddie.buy.edit(rowOf(eddie, 'b'), H.priv, true); tick(); run(eddie);
+  setCell(eddie, 'b', 'priv', true); tick(); run(eddie);
   const t = drive.get('S').tx.b;
   assert.strictEqual(t.split.mode, 'personal'); assert.strictEqual(t.paidBy, 'I');
-  assert.strictEqual(col(eddie, 'b', 'share'), 0);
-  minute(ieva); assert.strictEqual(col(ieva, 'b', 'priv'), true); assert.strictEqual(col(ieva, 'b', 'share'), 100);
+  assert.strictEqual(tabOf(eddie, 'b'), 'Purchases', 'not mine: stays on Purchases'); assert.strictEqual(col(eddie, 'b', 'share'), 0);
+  minute(ieva); assert.strictEqual(tabOf(ieva, 'b'), 'Private', 'hers: on her Private tab'); assert.strictEqual(col(ieva, 'b', 'priv'), true);
 });
 
 test('untick Private on my private purchase → shared 50/50, Home category folding undone', () => {
   const { drive, eddie, ieva } = world();
   // move rent (home) to private: private file has no Home → folds to Shopping, remembers home
-  eddie.buy.edit(rowOf(eddie, 'c'), H.priv, true); tick(); run(eddie);
+  setCell(eddie, 'c', 'priv', true); tick(); run(eddie);
   assert.strictEqual(drive.get('PE').tx.c.category, 'shopping'); assert.strictEqual(drive.get('PE').tx.c.sharedCategory, 'home');
-  eddie.buy.edit(rowOf(eddie, 'c'), H.priv, false); tick(); run(eddie);
+  assert.strictEqual(tabOf(eddie, 'c'), 'Private');
+  setCell(eddie, 'c', 'priv', false); tick(); run(eddie, 'Private');
+  assert.strictEqual(tabOf(eddie, 'c'), 'Purchases', 'back on Purchases');
   const t = drive.get('S').tx.c;
   assert.ok(!t.deleted); assert.strictEqual(t.category, 'home'); assert.strictEqual(t.split.mode, 'equal'); assert.strictEqual(t.paidBy, 'E');
   assert.strictEqual(drive.get('PE').tx.c.deleted, true);
@@ -232,46 +258,81 @@ test('delete a row → tombstone, gone for Ieva too', () => {
 
 test('clearing a row\'s cells deletes it too', () => {
   const { drive, eddie } = world();
-  const r = rowOf(eddie, 'b'); for (let c = 1; c <= 12; c++) eddie.buy.edit(r, c, c === 10 ? false : ''); tick(); run(eddie);
+  const r = rowOf(eddie, 'b'); for (let c = 1; c <= 12; c++) eddie.buy.edit(r, c, c === H.priv ? false : ''); tick(); run(eddie);
   assert.strictEqual(drive.get('S').tx.b.deleted, true);
 });
 
-test('typing a new row adds a purchase in place, guesses category from shop history', () => {
+test('typing in the gold row adds a purchase, it drops into the list, a fresh typing row appears', () => {
   const { drive, eddie } = world();
-  const r = eddie.buy.getLastRow() + 1;
-  eddie.buy.edit(r, H.date, '2026-12-01'); run(eddie);
+  eddie.buy.edit(ENTRY, H.date, '2026-12-01'); run(eddie);
   assert.strictEqual(Object.keys(drive.get('S').tx).length, 5, 'incomplete row is not added');
-  eddie.buy.edit(r, H.what, 'Migros'); run(eddie);
-  eddie.buy.edit(r, H.amount, '12,50'); tick(); run(eddie);
+  eddie.buy.edit(ENTRY, H.what, 'Migros'); run(eddie);
+  eddie.buy.edit(ENTRY, H.amount, '12,50'); tick(); run(eddie);
   const t = drive.get('S').tx['new-1'];
   assert.ok(t, 'added'); assert.strictEqual(t.amount, 12.5); assert.strictEqual(t.category, 'groceries'); assert.strictEqual(t.paidBy, 'E');
   assert.strictEqual(t.split.mode, 'equal');
-  assert.strictEqual(eddie.buy.rows[r - 1][11], 'new-1', 'row got its ID where it was typed');
-  assert.strictEqual(eddie.buy.rows[r - 1][5], 6.25);
+  assert.deepStrictEqual(ids(eddie), ['new-1', 'b', 'a', 'c'], 'newest on top');
+  assert.strictEqual(col(eddie, 'new-1', 'share'), 6.25);
+  assert.ok(eddie.buy.rows[ENTRY - 1].every(c => c === '' || c === false), 'typing row is empty again');
 });
 
-test('typed row with Private ticked → my private file; with "dd.mm.yyyy" date', () => {
+test('What + Amount is enough: no date = today', () => {
   const { drive, eddie } = world();
-  const r = eddie.buy.getLastRow() + 1;
-  eddie.buy.edit(r, H.priv, true); eddie.buy.edit(r, H.date, '02.12.2026'); eddie.buy.edit(r, H.what, 'Book'); eddie.buy.edit(r, H.amount, 20); tick(); run(eddie);
+  eddie.buy.edit(ENTRY, H.what, 'Coffee'); eddie.buy.edit(ENTRY, H.amount, 4); tick(); run(eddie);
+  assert.strictEqual(drive.get('S').tx['new-1'].date, new Date(clock).toISOString().slice(0, 10));
+});
+
+test('a row being typed waits until the typing pauses', () => {
+  const { drive, eddie } = world();
+  eddie.buy.edit(ENTRY, H.what, 'Coop'); eddie.buy.edit(ENTRY, H.amount, 30); typed(eddie, 'Purchases', ENTRY);
+  assert.ok(!drive.get('S').tx['new-1'], 'still typing: not yet');
+  eddie.buy.edit(ENTRY, H.note, 'milk'); tick(5000); typed(eddie, 'Purchases', ENTRY);
+  assert.strictEqual(eddie.buy.rows[ENTRY - 1][H.note - 1], 'milk', 'row left alone');
+  minute(eddie); // a minute later the hold is over
+  const t = drive.get('S').tx['new-1']; assert.ok(t); assert.strictEqual(t.note, 'milk');
+  assert.strictEqual(ids(eddie)[0], 'new-1');
+});
+
+test('typed row with Private ticked → my private file, on the Private tab; with "dd.mm.yyyy" date', () => {
+  const { drive, eddie } = world();
+  eddie.buy.edit(ENTRY, H.priv, true); eddie.buy.edit(ENTRY, H.date, '02.12.2026'); eddie.buy.edit(ENTRY, H.what, 'Book'); eddie.buy.edit(ENTRY, H.amount, 20); tick(); run(eddie);
   const t = drive.get('PE').tx['new-1'];
   assert.ok(t); assert.strictEqual(t.date, '2026-12-02'); assert.strictEqual(t.paidBy, 'me');
   assert.ok(!drive.get('S').tx['new-1']);
+  assert.strictEqual(tabOf(eddie, 'new-1'), 'Private');
+});
+
+test('typed on the Private tab → private even without the tick', () => {
+  const { drive, eddie } = world();
+  eddie.pv.edit(ENTRY, HP.what, 'Haircut'); eddie.pv.edit(ENTRY, HP.amount, 35); eddie.pv.edit(ENTRY, HP.date, '2026-12-04'); tick(); run(eddie, 'Private');
+  const t = drive.get('PE').tx['new-1'];
+  assert.ok(t, 'in my private file'); assert.ok(!drive.get('S').tx['new-1']);
+  assert.deepStrictEqual(ids(eddie, eddie.pv), ['new-1', 'p1']);
+  assert.strictEqual(col(eddie, 'new-1', 'priv'), true);
 });
 
 test('pending row survives other changes and is not moved', () => {
   const { drive, eddie } = world();
-  const r = eddie.buy.getLastRow() + 1;
-  eddie.buy.edit(r, H.what, 'half typed');
+  eddie.buy.edit(ENTRY, H.what, 'half typed');
   const s = drive.get('S'); s.tx.z = ex('z', '2026-12-05', 9, 'New', 'I', { updatedAt: clock + 5 }); drive.put('S', s);
   minute(eddie);
-  assert.strictEqual(eddie.buy.rows[r - 1][3], 'half typed');
-  assert.ok(rowOf(eddie, 'z') > r, 'remote addition appended below');
+  assert.strictEqual(eddie.buy.rows[ENTRY - 1][H.what - 1], 'half typed');
+  assert.deepStrictEqual(ids(eddie), ['z', 'b', 'a', 'c'], 'remote addition on top of the list');
+});
+
+test('a half-typed row inside the list keeps its place while the list changes', () => {
+  const { drive, eddie } = world();
+  eddie.buy.rows.splice(4, 0, ['', 'half', '', false]); // person inserted a row under the newest purchase
+  const s = drive.get('S'); s.tx.z = ex('z', '2026-12-05', 9, 'New', 'I', { updatedAt: clock + 5 }); drive.put('S', s);
+  minute(eddie);
+  assert.strictEqual(eddie.buy.rows[4][1], 'half', 'still on row 5');
+  assert.deepStrictEqual(ids(eddie), ['z', 'b', 'a', 'c'], 'list re-sorted around it');
+  assert.strictEqual(rowOf(eddie, 'z'), 4); assert.strictEqual(rowOf(eddie, 'b'), 6);
 });
 
 test('invalid edits are reverted, not saved', () => {
   const { drive, eddie } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.cat, 'Nonsense'); eddie.buy.edit(rowOf(eddie, 'a'), H.amount, 'abc'); tick(); run(eddie);
+  setCell(eddie, 'a', 'cat', 'Nonsense'); setCell(eddie, 'a', 'amount', 'abc'); tick(); run(eddie);
   assert.strictEqual(drive.get('S').tx.a.category, 'groceries'); assert.strictEqual(drive.get('S').tx.a.amount, 40);
   assert.strictEqual(col(eddie, 'a', 'cat'), 'Groceries'); assert.strictEqual(col(eddie, 'a', 'amount'), 40);
 });
@@ -283,17 +344,17 @@ test('mass delete is refused and rows come back', () => {
   drive.put('S', sh); drive.put('PE', space('personal', [['me', 'Eddie']], true));
   const e = makeEnv(drive, [['sharedFileId', 'S'], ['privateFileId', 'PE'], ['me', 'E'], ['meName', 'Eddie']]);
   e.ctx.setup();
-  for (let i = 0; i < 40; i++) e.buy.deleteRowByPerson(2);
+  for (let i = 0; i < 40; i++) e.buy.deleteRowByPerson(ENTRY + 1);
   tick(); e.ctx.onChangeSync({ changeType: 'REMOVE_ROW' });
   assert.ok(Object.values(drive.get('S').tx).every(t => !t.deleted));
-  assert.strictEqual(e.buy.rows.slice(1).filter(r => r && r[11]).length, 60);
+  assert.strictEqual(ids(e).length, 60);
   assert.ok(e.toasts.some(t => /disappeared/.test(t)));
 });
 
 test('a slower writer overwriting my edit gets repaired', () => {
   const { drive, eddie } = world();
   const old = drive.files.S.content;
-  eddie.buy.edit(rowOf(eddie, 'a'), H.amount, 55); tick(); run(eddie);
+  setCell(eddie, 'a', 'amount', 55); tick(); run(eddie);
   drive.files.S.content = old; drive.files.S.at = tick(5); // the app uploads its stale copy
   minute(eddie);
   assert.strictEqual(drive.get('S').tx.a.amount, 55);
@@ -302,7 +363,7 @@ test('a slower writer overwriting my edit gets repaired', () => {
 
 test('formula-looking text stays text', () => {
   const { drive, eddie } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.what, "=IMPORTXML(\"x\")"); tick(); run(eddie);
+  setCell(eddie, 'a', 'what', "=IMPORTXML(\"x\")"); tick(); run(eddie);
   assert.strictEqual(drive.get('S').tx.a.merchant, '=IMPORTXML("x")');
   minute(eddie);
   assert.strictEqual(col(eddie, 'a', 'what'), '=IMPORTXML("x")');
@@ -310,14 +371,14 @@ test('formula-looking text stays text', () => {
 
 test('change Paid by and category by name', () => {
   const { drive, eddie } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.paid, 'ieva'); eddie.buy.edit(rowOf(eddie, 'a'), H.cat, 'restaurants & cafés'); tick(); run(eddie);
+  setCell(eddie, 'a', 'paid', 'ieva'); setCell(eddie, 'a', 'cat', 'restaurants & cafés'); tick(); run(eddie);
   const t = drive.get('S').tx.a; assert.strictEqual(t.paidBy, 'I'); assert.strictEqual(t.category, 'dining');
 });
 
 test('output file still passes the app\'s validator (K.clean)', () => {
   const { drive, eddie } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.priv, true);
-  const r = eddie.buy.getLastRow() + 1; eddie.buy.edit(r, H.date, '2026-12-03'); eddie.buy.edit(r, H.what, 'X'); eddie.buy.edit(r, H.amount, 3);
+  setCell(eddie, 'a', 'priv', true);
+  eddie.buy.edit(ENTRY, H.date, '2026-12-03'); eddie.buy.edit(ENTRY, H.what, 'X'); eddie.buy.edit(ENTRY, H.amount, 3);
   tick(); run(eddie);
   global.window = {}; const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   const m = appSrc.match(/const RX = [\s\S]*?\n  K\.clean = (s => \{[\s\S]*?\n  \});/);
@@ -329,17 +390,16 @@ test('output file still passes the app\'s validator (K.clean)', () => {
 });
 
 // ---------- races and edge cases (from the review agent) ----------
-const ids = env => env.buy.rows.slice(1).filter(r => r && r[11]).map(r => r[11]);
 function midSync(drive, fileId, fn) { // run fn when the file is re-read right before writing
   const orig = drive.api.getFileById; let n = 0;
   drive.api.getFileById = id => { const f = orig(id); if (id === fileId) { const gb = f.getBlob; f.getBlob = () => { n++; if (n === 2) { drive.api.getFileById = orig; fn(); } return gb(); }; } return f; };
 }
 test('sorting while a sync writes never hits another purchase', () => {
   const { drive, eddie } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.amount, 44); tick();
-  midSync(drive, 'S', () => {
-    const hdr = eddie.buy.rows[0], body = eddie.buy.rows.slice(1).filter(r => r && r.some(c => c !== '' && c != null && c !== false));
-    body.sort((x, y) => y[4] - x[4]); eddie.buy.rows.length = 0; eddie.buy.rows.push(hdr, ...body);
+  setCell(eddie, 'a', 'amount', 44); tick();
+  midSync(drive, 'S', () => { // the person sorts by Amount while the sync runs
+    const top = eddie.buy.rows.slice(0, ENTRY), body = eddie.buy.rows.slice(ENTRY).filter(r => r && r.some(c => c !== '' && c != null && c !== false));
+    body.sort((x, y) => y[H.amount - 1] - x[H.amount - 1]); eddie.buy.rows.length = 0; eddie.buy.rows.push(...top, ...body);
   });
   run(eddie); tick(); run(eddie); minute(eddie);
   const S = drive.get('S');
@@ -351,25 +411,25 @@ test('deleting a row while a sync runs: only that purchase goes', () => {
   const { drive, eddie } = world();
   const s = drive.get('S'); s.tx.b = { id: 'b', deleted: true, updatedAt: clock + 1 }; drive.put('S', s);
   const orig = eddie.buy.getRange; let hooked = false;
-  eddie.buy.getRange = (...a) => { const R = orig(...a); if (!hooked && a[0] === 2 && a[3] === 12) { const gv = R.getValues; R.getValues = () => { const v = gv(); hooked = true; eddie.buy.deleteRowByPerson(rowOf(eddie, 'c')); return v; }; } return R; };
+  eddie.buy.getRange = (...a) => { const R = orig(...a); if (!hooked && a[0] === ENTRY && a[3] === 12) { const gv = R.getValues; R.getValues = () => { const v = gv(); hooked = true; eddie.buy.deleteRowByPerson(rowOf(eddie, 'c')); return v; }; } return R; };
   tick(); minute(eddie); eddie.buy.getRange = orig;
   tick(); eddie.ctx.onChangeSync({ changeType: 'REMOVE_ROW' });
   const S = drive.get('S');
   assert.ok(!S.tx.a.deleted); assert.ok(S.tx.c.deleted, 'my delete went through'); assert.ok(S.tx.b.deleted, 'remote delete stays');
-  assert.deepStrictEqual(ids(eddie).sort(), ['a', 'p1']);
+  assert.deepStrictEqual(ids(eddie), ['a']); assert.deepStrictEqual(ids(eddie, eddie.pv), ['p1']);
 });
 test('exact split: new amount scales the parts', () => {
   const { drive, eddie } = world();
   const s = drive.get('S'); s.tx.a = { ...s.tx.a, split: { mode: 'exact', members: ['E', 'I'], parts: { E: 30, I: 10 } }, updatedAt: clock + 1 }; drive.put('S', s);
-  minute(eddie); eddie.buy.edit(rowOf(eddie, 'a'), H.amount, 100); tick(); run(eddie);
+  minute(eddie); setCell(eddie, 'a', 'amount', 100); tick(); run(eddie);
   assert.deepStrictEqual(drive.get('S').tx.a.split.parts, { E: 75, I: 25 });
 });
 test('deleting most rows of a small Sheet is refused', () => {
   const { drive, eddie } = world();
-  for (let i = 0; i < 4; i++) eddie.buy.deleteRowByPerson(2);
+  for (let i = 0; i < 3; i++) eddie.buy.deleteRowByPerson(ENTRY + 1);
   tick(); eddie.ctx.onChangeSync({ changeType: 'REMOVE_ROW' });
   assert.ok(Object.values(drive.get('S').tx).filter(t => t.id !== 'gone').every(t => !t.deleted));
-  assert.strictEqual(ids(eddie).length, 4);
+  assert.strictEqual(ids(eddie).length, 3);
 });
 test('Undo after a synced delete brings the purchase back exactly', () => {
   const { drive, eddie } = world();
@@ -389,7 +449,7 @@ test('a row of a purchase deleted elsewhere is removed, not re-added (even witho
 });
 test('typing in Year / Month is undone', () => {
   const { drive, eddie } = world();
-  eddie.buy.edit(rowOf(eddie, 'a'), H.year, 1999); tick(); run(eddie);
+  setCell(eddie, 'a', 'year', 1999); tick(); run(eddie);
   assert.strictEqual(col(eddie, 'a', 'year'), 2026); assert.strictEqual(drive.get('S').tx.a.date, '2026-11-03');
 });
 test('amount formats', () => {
@@ -404,6 +464,39 @@ test('minute check does not download files when nothing changed', () => {
   drive.api.getFileById = id => { const f = orig(id); const gb = f.getBlob; f.getBlob = () => { blobs++; return gb(); }; return f; };
   minute(eddie); drive.api.getFileById = orig;
   assert.strictEqual(blobs, 0);
+});
+
+test('amount changed while the sync makes the purchase → one purchase with the new amount, no duplicate', () => {
+  const { drive, eddie } = world();
+  eddie.buy.edit(ENTRY, H.what, 'Coffee'); eddie.buy.edit(ENTRY, H.amount, 4); tick();
+  midSync(drive, 'S', () => eddie.buy.edit(ENTRY, H.amount, 4.5));
+  run(eddie); tick(); run(eddie); minute(eddie);
+  const made = Object.values(drive.get('S').tx).filter(t => t.merchant === 'Coffee' && !t.deleted);
+  assert.strictEqual(made.length, 1); assert.strictEqual(made[0].amount, 4.5);
+  assert.strictEqual(ids(eddie).filter(id => id === made[0].id).length, 1);
+});
+
+test('ticking Private while the other tab changes mid-sync: no duplicate, nothing deleted', () => {
+  const { drive, eddie } = world();
+  setCell(eddie, 'a', 'priv', true); tick();
+  midSync(drive, 'PE', () => eddie.pv.edit(ENTRY, HP.what, 'typing…'));
+  run(eddie); tick(); run(eddie); minute(eddie);
+  const S = drive.get('S'), P = drive.get('PE');
+  assert.ok(P.tx.a && !P.tx.a.deleted, 'a is in my private file');
+  assert.strictEqual(Object.values(P.tx).filter(t => !t.deleted && t.merchant === 'Migros').length, 1, 'only once');
+  assert.ok(!S.tx.b.deleted && !S.tx.c.deleted);
+  assert.strictEqual(rowOf(eddie, 'a') && tabOf(eddie, 'a'), 'Private');
+});
+
+test('old Sheet after the code update: asks for Set up again, then rebuilds without deleting anything', () => {
+  const { drive, eddie } = world();
+  delete eddie.props.layout; const before = drive.files.S.content;
+  minute(eddie);
+  assert.ok(eddie.toasts.some(m => /Set up again/.test(m)));
+  eddie.buy.rows.length = 0; // old layout: wiped by setup
+  eddie.ctx.setup();
+  assert.strictEqual(drive.files.S.content, before, 'nothing written to Drive');
+  assert.deepStrictEqual(ids(eddie), ['b', 'a', 'c']);
 });
 
 console.log(`\n${passed} passed`);

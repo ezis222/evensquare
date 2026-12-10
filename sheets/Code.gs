@@ -11,10 +11,23 @@
  */
 
 var ES_VERSION = 1;
-var SH = { buy: 'Purchases', sum: 'Summary', snap: '_sync', cfg: '_config', chart: '_charts' };
-var HEAD = ['Date', 'Year', 'Month', 'What', 'Amount', 'My share', 'Currency', 'Category', 'Paid by', 'Private', 'Note', 'ID'];
-var NCOL = HEAD.length;
-var COL = { date: 0, year: 1, month: 2, what: 3, amount: 4, share: 5, cur: 6, cat: 7, paid: 8, priv: 9, note: 10, id: 11 };
+var SH = { buy: 'Purchases', priv: 'Private', sum: 'Summary', snap: '_sync', cfg: '_config', chart: '_charts' };
+var LAYOUT_V = '2'; // bump when the tabs' columns change: the Sheet then asks for "Set up again"
+// rows at the top of Purchases and Private: 1 = Year/Month pickers + totals, 2 = column names, 3 = typing row, 4+ = purchases (newest first)
+var TOP = { pick: 1, head: 2, entry: 3, first: 4 };
+var HOLD_MS = 15000; // a new row someone is still typing in stays put this long after their last change
+var TABS = {
+  buy: { key: 'buy', name: SH.buy,
+    keys: ['date', 'what', 'amount', 'priv', 'cur', 'cat', 'paid', 'share', 'note', 'year', 'month', 'id'],
+    head: ['Date', 'What', 'Amount', 'Private', 'Currency', 'Category', 'Paid by', 'My share', 'Note', 'Year', 'Month', 'ID'],
+    widths: [92, 260, 92, 64, 96, 160, 96, 92, 240, 60, 60, 90] },
+  priv: { key: 'priv', name: SH.priv,
+    keys: ['date', 'what', 'amount', 'priv', 'cur', 'cat', 'note', 'year', 'month', 'id'],
+    head: ['Date', 'What', 'Amount', 'Private', 'Currency', 'Category', 'Note', 'Year', 'Month', 'ID'],
+    widths: [92, 260, 92, 64, 96, 160, 300, 60, 60, 90] },
+};
+Object.keys(TABS).forEach(function (k) { var T = TABS[k]; T.n = T.keys.length; T.c = {}; T.keys.forEach(function (x, i) { T.c[x] = i; }); });
+var MONTHS_ = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var FIELDS = ['date', 'what', 'amount', 'cat', 'paid', 'priv', 'note']; // the columns you can edit
 var COLS = ['members', 'categories', 'rules', 'tx', 'recurring', 'asks'];
 var MASS_DELETE = 25; // more rows than this vanishing in one go is treated as an accident
@@ -148,21 +161,25 @@ function parseAmount_(v) {
 function parseBool_(v) { return v === true || /^(true|yes|ja|jā|x|✓|1)$/i.test(norm_(v)); }
 
 // One sheet row, read back into comparable fields. `raw` = 12 cells from getValues().
-function readRow_(raw, fmt, year) {
+function readRow_(raw, fmt, year, T) {
+  var C = T.c, v = function (k) { return raw[C[k]]; };
   return {
-    id: norm_(raw[COL.id]),
+    id: norm_(v('id')),
     f: {
-      date: parseDate_(raw[COL.date], fmt, year),
-      what: norm_(raw[COL.what]),
-      amount: parseAmount_(raw[COL.amount]),
-      cat: norm_(raw[COL.cat]),
-      paid: norm_(raw[COL.paid]),
-      priv: parseBool_(raw[COL.priv]),
-      note: norm_(raw[COL.note]),
+      date: parseDate_(v('date'), fmt, year),
+      what: norm_(v('what')),
+      amount: parseAmount_(v('amount')),
+      cat: norm_(v('cat')),
+      paid: 'paid' in C ? norm_(v('paid')) : null, // Private has no Paid by: filled in from the record (always me)
+      priv: parseBool_(v('priv')),
+      note: norm_(v('note')),
     },
-    empty: raw.every(function (c, i) { return i === COL.priv ? !parseBool_(c) : norm_(isDate_(c) ? 'd' : c) === ''; }),
+    empty: rowEmpty_(raw, T),
   };
 }
+function rowEmpty_(raw, T) { return raw.every(function (c, i) { return i === T.c.priv ? !parseBool_(c) : norm_(isDate_(c) ? 'd' : c) === ''; }); }
+// which tab a purchase lives on: Private = my own (my private file, or a shared purchase marked as mine alone)
+function tabOf_(r) { return r.f.priv && r.mine ? 'priv' : 'buy'; }
 function sameF_(a, b, k) { return k === 'amount' ? a[k] === b[k] : k === 'priv' ? !!a[k] === !!b[k] : (a[k] == null ? '' : String(a[k])) === (b[k] == null ? '' : String(b[k])); }
 
 // Every purchase (expense) of both files, as the Sheet shows it, oldest first.
@@ -171,14 +188,16 @@ function rowsFrom_(shared, priv, cfg) {
   live_(shared.tx).forEach(function (t) {
     if (t.kind !== 'expense') return;
     var sh = shares_(shared, t);
-    out.push(rowOf_(t, 's', shared, {
+    var r = rowOf_(t, 's', shared, {
       cat: catName_(shared, t.category), paid: memberName_(shared, t.paidBy),
       priv: !!(t.split && t.split.mode === 'personal'), share: r2_(sh[me] || 0),
-    }));
+    });
+    r.mine = t.paidBy === me; r.tab = tabOf_(r); out.push(r);
   });
   if (priv) live_(priv.tx).forEach(function (t) {
     if (t.kind !== 'expense') return;
-    out.push(rowOf_(t, 'p', priv, { cat: catName_(priv, t.category), paid: cfg.meName || 'Me', priv: true, share: r2_(t.amount) }));
+    var r = rowOf_(t, 'p', priv, { cat: catName_(priv, t.category), paid: cfg.meName || 'Me', priv: true, share: r2_(t.amount) });
+    r.mine = true; r.tab = 'priv'; out.push(r);
   });
   out.sort(function (a, b) { return a.f.date < b.f.date ? -1 : a.f.date > b.f.date ? 1 : (a.time < b.time ? -1 : a.time > b.time ? 1 : a.created - b.created); });
   return out;
@@ -195,24 +214,31 @@ function rowOf_(t, src, s, x) {
 // Compare the Sheet with what was written last time (snapshot) → what the person changed.
 // sheet: [{id, f, empty, raw}], snap: {id: {src, f}}, current: {id: {src, f}} (rows the data has now)
 // gone(id) → { src, rec } when this script deleted it lately (Undo brings it back), 'dead' when it is deleted, else null
-function plan_(sheet, snap, current, gone) {
+function plan_(sheet, snap, current, gone, today) {
   var seen = {}, edits = [], adds = [], pending = [], deletes = [], restores = [], dead = {};
   sheet.forEach(function (r, i) {
+    r.kind = 'empty';
     if (r.empty) return;
     if (r.id && !seen[r.id] && (snap[r.id] || current[r.id])) {
-      seen[r.id] = true;
+      seen[r.id] = true; r.kind = 'known';
       var base = snap[r.id] || current[r.id], changed = {};
+      if (r.f.paid == null) r.f.paid = base.f.paid; // Private tab: no Paid by column
       FIELDS.forEach(function (k) { if (!sameF_(r.f, base.f, k)) changed[k] = r.f[k]; });
       if (Object.keys(changed).length) edits.push({ id: r.id, changed: changed, row: r.f });
       return;
     }
     // a row of a purchase that was deleted: Undo of a recent delete restores it, otherwise the row goes
     var g = r.id && !seen[r.id] && !(snap[r.id] || current[r.id]) && gone ? gone(r.id) : null;
-    if (g === 'dead') { dead[r.id] = true; return; }
-    if (g) { seen[r.id] = true; restores.push({ id: r.id, src: g.src, rec: g.rec }); return; }
-    // no id, unknown id or a copied row: a new purchase once Date, What and Amount are filled in
-    if (r.f.date && r.f.what && r.f.amount != null) adds.push({ f: r.f, i: i, from: r.id });
-    else if (!r.id || !(snap[r.id] || current[r.id])) pending.push(r.raw);
+    if (g === 'dead') { dead[r.id] = true; r.kind = 'dead'; return; }
+    if (g) { seen[r.id] = true; r.kind = 'known'; restores.push({ id: r.id, src: g.src, rec: g.rec }); return; }
+    // no id, unknown id or a copied row: a new purchase once What and Amount are filled in (no date = today),
+    // unless someone typed in it a moment ago (they may still be filling in Category, Note…)
+    r.kind = 'pending';
+    if (r.held || !r.f.what || r.f.amount == null) { pending.push(r.raw); return; }
+    var f = JSON.parse(JSON.stringify(r.f));
+    if (!f.date) f.date = today;
+    if (r.tab === 'priv') { f.priv = true; f.paid = null; } // typed on Private: mine alone
+    r.kind = 'add'; adds.push({ f: f, i: i, from: r.id, tab: r.tab, ti: r.i });
   });
   Object.keys(snap).forEach(function (id) { if (!seen[id] && current[id]) deletes.push(id); });
   return { edits: edits, adds: adds, pending: pending, deletes: deletes, restores: restores, dead: dead };
@@ -309,31 +335,47 @@ function apply_(shared, priv, p, cfg, now, uid) {
       source: 'sheet', createdAt: now, updatedAt: now,
     };
     put(toPriv ? 'p' : 's', t);
-    created.push({ i: a.i, id: t.id, f: f, from: a.from || '' });
+    created.push({ i: a.i, id: t.id, f: f, from: a.from || '', tab: a.tab, ti: a.ti });
   });
   return { changed: ch, touched: touched, created: created, trash: trash };
 }
 
 // Sheet cells for one row. Text gets a leading ' so Sheets never turns it into a number, date or formula.
-function cells_(r) {
+function cells_(r, T) {
   var t = function (v) { return "'" + String(v == null ? '' : v); };
-  return [r.f.date, +r.f.date.slice(0, 4), r.f.date.slice(0, 7) + '-01', t(r.f.what), r.f.amount, r.share, t(r.cur), t(r.f.cat), t(r.f.paid), !!r.f.priv, t(r.f.note), t(r.id)];
+  var v = { date: r.f.date, year: +r.f.date.slice(0, 4), month: +r.f.date.slice(5, 7), what: t(r.f.what), amount: r.f.amount, share: r.share, cur: t(r.cur),
+    cat: t(r.f.cat), paid: t(r.f.paid), priv: !!r.f.priv, note: t(r.f.note), id: t(r.id) };
+  return T.keys.map(function (k) { return v[k]; });
 }
 // What the same row looks like when read back from Sheets (for "is the Sheet already up to date?")
-function rowKey_(f, id, share, cur, year, month) { return [f.date, f.what, f.amount, f.cat, f.paid, !!f.priv, f.note, id, share, cur, year, month].join('\u0001'); }
-function wantKey_(r) { return rowKey_(r.f, r.id, r.share, r.cur, +r.f.date.slice(0, 4), r.f.date.slice(0, 7)); }
-function haveKey_(r, fmt) {
-  var m = r.raw[COL.month], y = r.raw[COL.year];
-  return rowKey_(r.f, r.id, parseAmount_(r.raw[COL.share]), norm_(r.raw[COL.cur]), typeof y === 'number' ? y : norm_(y), isDate_(m) ? fmt(m).slice(0, 7) : norm_(m));
+// what a row shows, as one string: a row is rewritten only when the Sheet shows something else than it should
+function rowKey_(T, f, id, share, cur, year, month) {
+  return [f.date, f.what, f.amount, f.cat, 'paid' in T.c ? f.paid : '', !!f.priv, f.note, id, 'share' in T.c ? share : '', cur, year, month].join('\u0001');
+}
+function wantKey_(r, T) { return rowKey_(T, r.f, r.id, r.share, r.cur, +r.f.date.slice(0, 4), +r.f.date.slice(5, 7)); }
+function haveKey_(r, T) {
+  var num = function (v) { return typeof v === 'number' ? v : norm_(v); };
+  return rowKey_(T, r.f, r.id, 'share' in T.c ? parseAmount_(r.raw[T.c.share]) : '', norm_(r.raw[T.c.cur]), num(r.raw[T.c.year]), num(r.raw[T.c.month]));
+}
+// the Year / Month pickers → a filter formula on the ID column (the typing row and rows being typed always stay visible)
+function pickFormula_(T, year, month) {
+  var L = function (k) { return String.fromCharCode(65 + T.c[k]) + TOP.entry; }, cond = [];
+  var y = parseInt(year, 10), m = MONTHS_.indexOf(String(month)) + 1;
+  if (y > 0) cond.push('$' + L('year') + '=' + y);
+  if (m > 0) cond.push('$' + L('month') + '=' + m);
+  if (!cond.length) return null;
+  return '=OR($' + L('id') + '="",' + (cond.length > 1 ? 'AND(' + cond.join(',') + ')' : cond[0]) + ')';
 }
 // Is the row I typed still the one at this place? (rows can move while a sync runs)
-function sameTyped_(r, f, from) { return (r.id === '' || r.id === from) && r.f.date === f.date && r.f.what === f.what && r.f.amount === f.amount; }
+function sameTyped_(r, f, from) { return (r.id === '' || r.id === from) && (!r.f.date || r.f.date === f.date) && r.f.what === f.what && r.f.amount === f.amount; }
 
 // Summary tab: who owes whom + my spending per category by month and by year.
 // summary_ only decides WHAT goes where (cells, styles, chart specs); drawSummary_ (Google glue) paints it.
 var MON_ = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var UI_ = { ink: '#0f1613', ink2: '#4a504c', muted: '#8a8981', accent: '#0f3d32', bar: '#1d5c4b', soft: '#f1eee7', paper: '#fffefb', band: '#f6f4ef', grid: '#ece8df',
-  line: '#d9d3c6', good: '#1c7a4c', goodSoft: '#def0e5', bad: '#b4433a', badSoft: '#f7e3df' };
+  line: '#d9d3c6', rule: '#b9b2a2', accentSoft: '#e2ebe5', goldSoft: '#f4ecdc', good: '#1c7a4c', goodSoft: '#def0e5', bad: '#b4433a', badSoft: '#f7e3df' };
+// soft tag colours for categories: [background, text]
+var TAGS_ = [['#e2ebe5', '#1d5c4b'], ['#f4ecdc', '#7a5c2e'], ['#e3edf9', '#1f5fa8'], ['#fbe6dc', '#a4471d'], ['#fae3ec', '#a63a66'], ['#e9e6fa', '#4b3cb0'], ['#dcf3ea', '#127a55'], ['#fdf1d6', '#8a5a00'], ['#f9e1e1', '#a83232'], ['#ecebe6', '#4a504c']];
 var PAL_ = ['#1d5c4b', '#c8a96a', '#2a78d6', '#eb6834', '#e87ba4', '#6250d6', '#1baf7a', '#b8b3a7'];
 var DASH = { cols: 12, colW: 92, cardRow: 4, chartRow: 8, chartRows: 16 };
 
@@ -477,7 +519,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('EvenSquare').addItem('Sync now', 'syncNow').addItem('Set up again', 'setup').addToUi();
 }
 
-/** Run once (select "setup" above, click Run, then Allow). */
+/** Run once (select "setup" above, click Run, then Allow). Safe to run again; after an update that changes the tabs it rebuilds them from Drive. */
 function setup() {
   var ss = SpreadsheetApp.getActive();
   var cfgSheet = ss.getSheetByName(SH.cfg);
@@ -485,44 +527,203 @@ function setup() {
   var cfg = {};
   cfgSheet.getDataRange().getValues().forEach(function (r) { if (r[0]) cfg[String(r[0])] = String(r[1]); });
   if (!cfg.sharedFileId || !cfg.me) throw new Error('The _config tab is missing sharedFileId or me. Create the Sheet again from the app.');
+  var lock = LockService.getScriptLock(); // the old version's triggers may still be running: wait for them
+  lock.waitLock(60000);
+  try { setupLocked_(ss, cfgSheet, cfg); } finally { lock.releaseLock(); }
+  ss.setActiveSheet(ss.getSheetByName(SH.buy));
+  ss.toast('Done. Row 1: pick a Year / Month to filter. Gold row: type a new purchase.', 'EvenSquare', 10);
+}
+function setupLocked_(ss, cfgSheet, cfg) {
   var props = PropertiesService.getDocumentProperties();
+  var rebuild = props.getProperty('layout') !== LAYOUT_V;
   props.setProperties({ cfg: JSON.stringify(cfg), dirty: '1' });
-  props.deleteProperty('seen');
+  props.deleteProperty('seen'); props.deleteProperty('lastEdit');
   cfgSheet.hideSheet();
 
   var buy = ss.getSheetByName(SH.buy) || ss.insertSheet(SH.buy, 0);
-  var sum = ss.getSheetByName(SH.sum) || ss.insertSheet(SH.sum, 1);
+  var pv = ss.getSheetByName(SH.priv) || ss.insertSheet(SH.priv, 1);
+  var sum = ss.getSheetByName(SH.sum) || ss.insertSheet(SH.sum, 2);
   var snap = ss.getSheetByName(SH.snap) || ss.insertSheet(SH.snap);
   snap.hideSheet();
-  ss.getSheets().forEach(function (s) { if ([SH.buy, SH.sum, SH.snap, SH.cfg, SH.chart].indexOf(s.getName()) < 0 && s.getLastRow() === 0) ss.deleteSheet(s); });
-
-  buy.getRange(1, 1, 1, NCOL).setValues([HEAD]).setFontWeight('bold').setBackground('#eef1ec');
-  buy.setFrozenRows(1);
-  ensureRows_(buy, 500);
-  formatBuy_(buy);
-  [96, 52, 72, 240, 84, 84, 90, 150, 90, 64, 200].forEach(function (w, i) { buy.setColumnWidth(i + 1, w); });
-  buy.hideColumns(COL.id + 1);
-  if (buy.getFilter()) buy.getFilter().remove();
-  buy.getRange('A:L').createFilter(); // whole columns, so rows added later are inside it
-  // filled in by the sync (typing there is undone): grey, so it is clear they are not for editing
-  [COL.year, COL.month, COL.share, COL.cur].forEach(function (c) { buy.getRange(2, c + 1, buy.getMaxRows() - 1, 1).setFontColor('#8a8f87'); });
-  sum.setColumnWidth(1, 120);
+  ss.getSheets().forEach(function (s) { if ([SH.buy, SH.priv, SH.sum, SH.snap, SH.cfg, SH.chart].indexOf(s.getName()) < 0 && s.getLastRow() === 0) ss.deleteSheet(s); });
+  [buy, pv, sum].forEach(function (s, i) { ss.setActiveSheet(s); ss.moveActiveSheet(i + 1); });
+  if (rebuild) {
+    // new layout: everything is in the Drive files, so the tabs are rebuilt from them (the snapshot goes too,
+    // otherwise the empty tabs would read as "every row deleted")
+    [buy, pv].forEach(wipe_);
+    snap.clear(); props.deleteProperty('sumHash');
+  }
+  props.setProperty('layout', LAYOUT_V); // only now: a sync before this would read the old columns
+  formatTab_(buy, TABS.buy, 300); formatTab_(pv, TABS.priv, 300);
 
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('onEditSync').forSpreadsheet(ss).onEdit().create();
   ScriptApp.newTrigger('onChangeSync').forSpreadsheet(ss).onChange().create();
   ScriptApp.newTrigger('minuteSync').timeBased().everyMinutes(1).create();
 
-  var views = filterViews_(ss, buy);
-  sync_(true);
-  ss.setActiveSheet(buy);
-  ss.toast(views ? 'Done. Filter views: Data → Filter views.' : 'Done. (Filter views need the "Google Sheets API" service, see the app\'s steps.)', 'EvenSquare', 10);
+  oldFilterViews_(ss);
+  syncLocked_(true);
+}
+
+function wipe_(sh) {
+  if (sh.getFilter()) sh.getFilter().remove();
+  sh.getBandings().forEach(function (b) { b.remove(); });
+  sh.clearConditionalFormatRules();
+  var all = sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns());
+  all.clearDataValidations(); all.clearNote();
+  sh.clear();
+  sh.setFrozenRows(0);
+  sh.showColumns(1, sh.getMaxColumns());
+}
+
+// columns, colours, number formats, tick boxes, pinned rows, stripes, the filter. Run at setup and when the tab grows.
+function formatTab_(sh, T, spare) {
+  var n = T.n, vis = T.c.year; // Year, Month, ID are the last three columns: hidden
+  ensureRows_(sh, TOP.first + (spare || 0));
+  if (sh.getMaxColumns() < n) sh.insertColumnsAfter(sh.getMaxColumns(), n - sh.getMaxColumns());
+  var max = sh.getMaxRows(), body = max - TOP.entry + 1;
+  sh.setFrozenRows(TOP.entry);
+  T.widths.forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  sh.hideColumns(vis + 1, n - vis);
+
+  sh.getRange(TOP.pick, 1, 1, vis).setBackground(UI_.accentSoft).setFontColor(UI_.accent).setFontWeight('bold').setVerticalAlignment('middle');
+  sh.setRowHeight(TOP.pick, 34);
+  sh.getRange(TOP.head, 1, 1, n).setValues([T.head]);
+  sh.getRange(TOP.head, 1, 1, vis).setBackground(UI_.accent).setFontColor('#f7f2e6').setFontWeight('bold').setFontSize(10).setVerticalAlignment('middle');
+  sh.setRowHeight(TOP.head, 30);
+  sh.getRange(TOP.entry, 1, 1, vis).setBackground(UI_.goldSoft);
+  sh.getRange(TOP.entry, 1).setNote('Type a new purchase in this gold row: What + Amount is enough (no date = today). It moves into the list by itself, and a new empty row appears here.');
+  sh.setRowHeight(TOP.entry, 28);
+
+  sh.getRange(TOP.entry, T.c.date + 1, body, 1).setNumberFormat('dd.mm.yyyy');
+  sh.getRange(TOP.entry, T.c.amount + 1, body, 1).setNumberFormat('#,##0.00');
+  sh.getRange(TOP.entry, T.c.year + 1, body, 2).setNumberFormat('0');
+  // a tick-box rule, not insertCheckboxes(): that one would reset every tick to unticked
+  sh.getRange(TOP.entry, T.c.priv + 1, body, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build()).setHorizontalAlignment('center');
+  // filled in by the sync (typing there is undone): grey, so it is clear they are not for editing
+  ['cur', 'share'].forEach(function (k) { if (k in T.c) sh.getRange(TOP.entry, T.c[k] + 1, body, 1).setFontColor(UI_.muted); });
+  if ('share' in T.c) sh.getRange(TOP.entry, T.c.share + 1, body, 1).setNumberFormat('#,##0.00');
+
+  sh.getBandings().forEach(function (b) { b.remove(); });
+  sh.getRange(TOP.first, 1, max - TOP.first + 1, vis).applyRowBanding(SpreadsheetApp.BandingTheme.LIGHT_GREY, false, false)
+    .setFirstRowColor(UI_.paper).setSecondRowColor(UI_.band);
+
+  if (sh.getFilter()) sh.getFilter().remove();
+  sh.getRange(TOP.head, 1, max - TOP.head + 1, n).createFilter();
+  applyPick_(sh, T);
+}
+
+// Year / Month pickers in row 1, live totals of what is shown, category + Paid by dropdowns, colours per person and category
+function dropdowns_(sh, T, shared, priv, years) {
+  var max = sh.getMaxRows(), body = max - TOP.entry + 1, me = JSON.parse(PropertiesService.getDocumentProperties().getProperty('cfg') || '{}').me;
+  var list = function (l) { return SpreadsheetApp.newDataValidation().requireValueInList(l, true).setAllowInvalid(false).build(); };
+  var pick = sh.getRange(TOP.pick, 1, 1, 2), pv = pick.getValues()[0];
+  sh.getRange(TOP.pick, 1).setDataValidation(list(['All years'].concat(years.map(String))));
+  sh.getRange(TOP.pick, 2).setDataValidation(list(['All months'].concat(MONTHS_)));
+  if (!pv[0] || years.map(String).indexOf(String(pv[0])) < 0) pv[0] = 'All years';
+  if (!pv[1]) pv[1] = 'All months';
+  pick.setValues([pv]);
+  var L = function (k) { return String.fromCharCode(65 + T.c[k]); };
+  var tot = function (k) { sh.getRange(TOP.pick, T.c[k] + 1).setFormula('=SUBTOTAL(109,' + L(k) + TOP.first + ':' + L(k) + ')').setNumberFormat('"Σ "#,##0.00'); };
+  tot('amount'); if ('share' in T.c) tot('share');
+
+  var cats = {}; [shared, priv].forEach(function (s) { if (s) live_(s.categories).forEach(function (c) { cats[c.name] = 1; }); });
+  var any = function (l) { return SpreadsheetApp.newDataValidation().requireValueInList(l, true).setAllowInvalid(true).build(); };
+  var catNames = Object.keys(cats);
+  if (catNames.length) sh.getRange(TOP.entry, T.c.cat + 1, body, 1).setDataValidation(any(catNames));
+  var ms = members_(shared);
+  if ('paid' in T.c && ms.length) sh.getRange(TOP.entry, T.c.paid + 1, body, 1).setDataValidation(any(ms.map(function (m) { return m.name; })));
+
+  // colours: a soft tag colour per category, a tint per person on Paid by
+  var rules = [], rng = function (k) { return sh.getRange(TOP.first, T.c[k] + 1, max - TOP.first + 1, 1); };
+  catNames.sort().forEach(function (name, i) {
+    var c = TAGS_[i % TAGS_.length];
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(name).setBackground(c[0]).setFontColor(c[1]).setRanges([rng('cat')]).build());
+  });
+  if ('paid' in T.c) ms.forEach(function (m) {
+    var mine = m.id === me;
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(m.name).setBackground(mine ? UI_.goodSoft : UI_.goldSoft).setFontColor(mine ? UI_.good : '#7a5c2e').setBold(true).setRanges([rng('paid')]).build());
+  });
+  sh.setConditionalFormatRules(rules);
+}
+
+// row 1 picked → filter: keep the typing row and rows without ID, plus the chosen year / month
+function applyPick_(sh, T) {
+  var v = sh.getRange(TOP.pick, 1, 1, 2).getValues()[0];
+  var f = sh.getFilter() || sh.getRange(TOP.head, 1, sh.getMaxRows() - TOP.head + 1, T.n).createFilter();
+  var formula = pickFormula_(T, v[0], v[1]);
+  if (formula) f.setColumnFilterCriteria(T.c.id + 1, SpreadsheetApp.newFilterCriteria().whenFormulaSatisfied(formula).build());
+  else f.removeColumnFilterCriteria(T.c.id + 1);
+}
+
+// the tab's rows from the typing row down, without the empty rows at the end
+// (not getLastRow(): tick boxes count as filled, so that is always the very last row)
+function tabValues_(sh, T) {
+  var max = sh.getMaxRows();
+  if (max < TOP.entry) return [];
+  var v = sh.getRange(TOP.entry, 1, max - TOP.entry + 1, T.n).getValues(), n = v.length;
+  while (n > 1 && rowEmpty_(v[n - 1], T)) n--;
+  return v.slice(0, n);
+}
+function sameVals_(a, b) {
+  return a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
+}
+
+// a thin line under the last purchase of each month
+function monthLines_(sh, T, months, oldLen) {
+  var vis = T.c.year, last = String.fromCharCode(64 + vis), len = Math.max(months.length, oldLen);
+  if (len > 1) sh.getRange(TOP.first, 1, len - 1, vis).setBorder(false, false, false, false, false, false);
+  var a1 = [];
+  for (var j = 1; j < months.length; j++) {
+    if (months[j] && months[j] !== months[j + 1] && months[j + 1] !== undefined) a1.push('A' + (TOP.entry + j) + ':' + last + (TOP.entry + j));
+  }
+  if (a1.length) sh.getRangeList(a1).setBorder(null, null, true, null, null, null, UI_.rule, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+}
+
+// the sync made purchases but the tab changed meanwhile: just give those rows their ID (the next run draws the rest)
+function stampIds_(x, vals, created, fmt, year) {
+  var T = x.T, taken = {};
+  created.forEach(function (c) {
+    if (c.tab !== T.key) return;
+    for (var i = 0; i < vals.length; i++) {
+      if (taken[i]) continue;
+      var r = readRow_(vals[i], fmt, year, T);
+      if (sameTyped_(r, c.f, c.from)) { taken[i] = true; x.sh.getRange(TOP.entry + i, T.c.id + 1).setValue("'" + c.id); return; }
+    }
+    // changed meanwhile (e.g. a new amount): the row at the same place, if it still has no ID, is that purchase;
+    // the next run then sees the change as an edit instead of making a second purchase
+    var at = c.ti;
+    if (at != null && vals[at] && !taken[at] && !norm_(vals[at][T.c.id]) && !rowEmpty_(vals[at], T)) { taken[at] = true; x.sh.getRange(TOP.entry + at, T.c.id + 1).setValue("'" + c.id); }
+  });
+}
+
+function oldFilterViews_(ss) {
+  try {
+    if (typeof Sheets === 'undefined') return;
+    var id = ss.getId(), reqs = [];
+    var got = Sheets.Spreadsheets.get(id, { fields: 'sheets(filterViews(filterViewId,title))' });
+    (got.sheets || []).forEach(function (s) { (s.filterViews || []).forEach(function (v) { if (/^ES · /.test(v.title)) reqs.push({ deleteFilterView: { filterId: v.filterViewId } }); }); });
+    if (reqs.length) Sheets.Spreadsheets.batchUpdate({ requests: reqs }, id);
+  } catch (e) { console.warn('Old filter views not removed: ' + e); }
 }
 
 function syncNow() { PropertiesService.getDocumentProperties().setProperty('dirty', '1'); sync_(true); SpreadsheetApp.getActive().toast('Synced', 'EvenSquare', 3); }
 function onEditSync(e) {
-  if (e && e.range && e.range.getSheet().getName() !== SH.buy) return;
-  PropertiesService.getDocumentProperties().setProperty('dirty', '1');
+  var sh = e && e.range ? e.range.getSheet() : null, name = sh ? sh.getName() : SH.buy;
+  var T = name === SH.buy ? TABS.buy : name === SH.priv ? TABS.priv : null;
+  if (!T) return;
+  var props = PropertiesService.getDocumentProperties();
+  if (sh && typeof e.range.getRow === 'function') {
+    var r1 = e.range.getRow(), r2 = e.range.getLastRow();
+    if (r1 === TOP.pick && r2 === TOP.pick) { // Year / Month picked: filter only (after a running sync, which may be redoing the filter)
+      var lock = LockService.getScriptLock();
+      if (lock.tryLock(5000)) { try { applyPick_(sh, T); } finally { lock.releaseLock(); } }
+      else props.setProperty('dirty', '1');
+      return;
+    }
+    props.setProperty('lastEdit', JSON.stringify({ tab: T.key, r1: r1, r2: r2, at: Date.now() }));
+  }
+  props.setProperty('dirty', '1');
   sync_(false);
 }
 function onChangeSync(e) {
@@ -539,50 +740,6 @@ function runs_(list) {
   return out;
 }
 function ensureRows_(sh, n) { var max = sh.getMaxRows(); if (max < n) sh.insertRowsAfter(max, n - max); }
-function formatBuy_(buy) {
-  var n = buy.getMaxRows() - 1;
-  buy.getRange(2, COL.date + 1, n, 1).setNumberFormat('dd.mm.yyyy');
-  buy.getRange(2, COL.year + 1, n, 1).setNumberFormat('0');
-  buy.getRange(2, COL.month + 1, n, 1).setNumberFormat('yyyy-mm');
-  buy.getRange(2, COL.amount + 1, n, 2).setNumberFormat('#,##0.00');
-  // a checkbox rule, not insertCheckboxes(): that one would reset every tick to unticked
-  buy.getRange(2, COL.priv + 1, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build());
-}
-function dropdowns_(buy, shared, priv) {
-  var n = buy.getMaxRows() - 1;
-  var cats = {}; [shared, priv].forEach(function (s) { if (s) live_(s.categories).forEach(function (c) { cats[c.name] = 1; }); });
-  var rule = function (list) { return SpreadsheetApp.newDataValidation().requireValueInList(list, true).setAllowInvalid(true).build(); };
-  if (Object.keys(cats).length) buy.getRange(2, COL.cat + 1, n, 1).setDataValidation(rule(Object.keys(cats)));
-  var names = members_(shared).map(function (m) { return m.name; });
-  if (names.length) buy.getRange(2, COL.paid + 1, n, 1).setDataValidation(rule(names));
-}
-
-// Saved filter views (needs the "Google Sheets API" advanced service; skipped without it)
-function filterViews_(ss, buy) {
-  try {
-    if (typeof Sheets === 'undefined') return false;
-    var sid = buy.getSheetId(), id = ss.getId();
-    var got = Sheets.Spreadsheets.get(id, { fields: 'sheets(properties.sheetId,filterViews(filterViewId,title))' });
-    var reqs = [];
-    (got.sheets || []).forEach(function (s) { (s.filterViews || []).forEach(function (v) { if (/^ES · /.test(v.title)) reqs.push({ deleteFilterView: { filterId: v.filterViewId } }); }); });
-    var fv = function (title, col, formula) {
-      var spec = col == null ? [] : [{ columnIndex: col, filterCriteria: { condition: { type: 'CUSTOM_FORMULA', values: [{ userEnteredValue: formula }] } } }];
-      return { addFilterView: { filter: { title: 'ES · ' + title, range: { sheetId: sid }, sortSpecs: [{ dimensionIndex: 0, sortOrder: 'DESCENDING' }], filterSpecs: spec } } };
-    };
-    reqs.push(
-      fv('This month', COL.month, '=TEXT($C2,"yyyy-mm")=TEXT(TODAY(),"yyyy-mm")'),
-      fv('Last month', COL.month, '=TEXT($C2,"yyyy-mm")=TEXT(EDATE(TODAY(),-1),"yyyy-mm")'),
-      fv('This year', COL.year, '=$B2=YEAR(TODAY())'),
-      fv('Last year', COL.year, '=$B2=YEAR(TODAY())-1'),
-      fv('Shared only', COL.priv, '=$J2=FALSE'),
-      fv('Private only', COL.priv, '=$J2=TRUE'),
-      fv('All, newest first', null)
-    );
-    Sheets.Spreadsheets.batchUpdate({ requests: reqs }, id);
-    return true;
-  } catch (e) { console.warn('Filter views skipped: ' + e); return false; }
-}
-
 function drawSummary_(ss, out) {
   var was = ss.getActiveSheet(); // inserting a tab makes it active: put the person back afterwards
   var sum = ss.getSheetByName(SH.sum) || ss.insertSheet(SH.sum, 1);
@@ -684,8 +841,10 @@ function syncLocked_(force) {
   if (!cfg) return;
   var ss = SpreadsheetApp.getActive(), tz = ss.getSpreadsheetTimeZone();
   var fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
-  var buy = ss.getSheetByName(SH.buy);
-  if (!buy) { ss.toast('The "Purchases" tab is missing: rename it back, or run Set up again.', 'EvenSquare', 15); return; }
+  if (props.getProperty('layout') !== LAYOUT_V) { ss.toast('EvenSquare was updated: click EvenSquare → Set up again (once).', 'EvenSquare', 20); return; }
+  var tabs = [TABS.buy, TABS.priv].map(function (T) { return { T: T, sh: ss.getSheetByName(T.name) }; });
+  var lost_ = tabs.filter(function (x) { return !x.sh; })[0];
+  if (lost_) { ss.toast('The "' + lost_.T.name + '" tab is missing: rename it back, or run Set up again.', 'EvenSquare', 15); return; }
 
   var S = fileAt_(cfg.sharedFileId), P = cfg.privateFileId ? fileAt_(cfg.privateFileId) : null; // dates only: cheap
   var seen = JSON.parse(props.getProperty('seen') || '{}');
@@ -706,11 +865,20 @@ function syncLocked_(force) {
     Object.keys(recent[k]).forEach(function (id) { var r = recent[k][id], o = sp.tx[id]; if (!o || (o.updatedAt || 0) < (r.updatedAt || 0)) { sp.tx[id] = r; lost[k] = true; } });
   });
 
-  // read the Sheet + last snapshot, work out what the person changed
-  var year = +Utilities.formatDate(new Date(), tz, 'yyyy');
-  var last = buy.getLastRow();
-  var raw = last > 1 ? buy.getRange(2, 1, last - 1, NCOL).getValues() : [];
-  var sheet = raw.map(function (r) { var x = readRow_(r, fmt, year); x.raw = r; return x; });
+  // read both tabs + last snapshot, work out what the person changed
+  var year = +Utilities.formatDate(new Date(), tz, 'yyyy'), today = fmt(new Date()), t0Edit = Date.now();
+  var lastEdit = force ? null : JSON.parse(props.getProperty('lastEdit') || 'null'); // Sync now = done typing
+  var sheet = [];
+  tabs.forEach(function (x) {
+    x.vals = tabValues_(x.sh, x.T);
+    x.rows = x.vals.map(function (r, i) {
+      var o = readRow_(r, fmt, year, x.T), at = TOP.entry + i;
+      o.raw = r; o.tab = x.T.key; o.i = i;
+      o.held = !!(lastEdit && lastEdit.tab === x.T.key && at >= lastEdit.r1 && at <= lastEdit.r2 && t0Edit - lastEdit.at < HOLD_MS);
+      return o;
+    });
+    sheet = sheet.concat(x.rows);
+  });
   var snapSheet = ss.getSheetByName(SH.snap) || ss.insertSheet(SH.snap).hideSheet();
   var snap = {};
   if (snapSheet.getLastRow() > 0) snapSheet.getRange(1, 1, snapSheet.getLastRow(), 3).getValues().forEach(function (r) { if (r[0]) try { snap[String(r[0])] = { src: String(r[1]), f: JSON.parse(r[2]) }; } catch (_) {} });
@@ -722,7 +890,8 @@ function syncLocked_(force) {
     var a = shared.tx[id], b = priv && priv.tx[id];
     return (a && a.deleted) || (b && b.deleted) ? 'dead' : null;
   };
-  var p = plan_(sheet, snap, current, gone);
+  var p = plan_(sheet, snap, current, gone, today);
+  if (sheet.some(function (r) { return r.held && r.kind === 'pending'; })) props.setProperty('dirty', '1'); // look again in a minute
   var nSnap = Object.keys(snap).length;
   if ((p.deletes.length > MASS_DELETE && p.deletes.length > nSnap * 0.3) || (p.deletes.length >= 3 && p.deletes.length >= nSnap * 0.5)) {
     ss.toast(p.deletes.length + ' rows disappeared at once, so nothing was deleted and they are back. Delete fewer rows at a time, or in the app.', 'EvenSquare', 20);
@@ -751,54 +920,51 @@ function syncLocked_(force) {
   var tj = JSON.stringify(trash);
   if (tj.length < 90000) cache.put('trash', tj, 21600); else cache.remove('trash');
 
-  // render in place: rows stay where they are (nothing jumps while you type), changed rows are rewritten,
-  // rows of purchases that are gone are removed, purchases not in the Sheet yet are added at the bottom by date.
-  // The Sheet is read again first and rows are matched by ID: the person may have sorted or deleted rows meanwhile.
-  var rows = rowsFrom_(shared, priv, cfg), byId = {}, placed = {}, writes = [], dels = [], claimed = {};
-  rows.forEach(function (r) { byId[r.id] = r; });
-  var lastNow = buy.getLastRow();
-  var cur = (lastNow > 1 ? buy.getRange(2, 1, lastNow - 1, NCOL).getValues() : []).map(function (r) { var x = readRow_(r, fmt, year); x.raw = r; return x; });
-  res.created.forEach(function (c) { // where is the row that was typed? usually still at the same place
-    var at = cur[c.i] && !claimed[c.i] && sameTyped_(cur[c.i], c.f, c.from) ? c.i : -1;
-    for (var i = 0; at < 0 && i < cur.length; i++) if (!claimed[i] && sameTyped_(cur[i], c.f, c.from)) at = i;
-    if (at >= 0) { claimed[at] = c.id; }
+  // draw each tab newest first: the typing row on top, then the purchases; rows still being typed stay where they are.
+  // Only rows that show something else than they should are written. If the person changed the tab while this
+  // sync ran, it is not drawn now (that could hit what they just did): new purchases just get their ID, the next run draws.
+  var rows = rowsFrom_(shared, priv, cfg).reverse(), aborted = false, changedSheet = false;
+  var years = []; rows.forEach(function (r) { var y = +r.f.date.slice(0, 4); if (years.indexOf(y) < 0) years.push(y); });
+  years.sort(function (a, b) { return b - a; });
+  tabs.forEach(function (x) { x.now2 = tabValues_(x.sh, x.T); if (!sameVals_(x.now2, x.vals)) aborted = true; });
+  if (aborted) { props.setProperty('dirty', '1'); tabs.forEach(function (x) { stampIds_(x, x.now2, res.created, fmt, year); }); }
+  if (!aborted) tabs.forEach(function (x) {
+    var T = x.T;
+    var D = [x.rows[0] && x.rows[0].kind === 'pending' ? { keep: true } : { blank: true }];
+    rows.forEach(function (r) { if (r.tab === T.key) D.push({ row: r }); });
+    x.rows.forEach(function (r, i) { // a row being typed keeps its exact place (empty rows fill the gap if the list got shorter)
+      if (i === 0 || r.kind !== 'pending') return;
+      while (D.length < i) D.push({ blank: true });
+      D.splice(i, 0, { keep: true });
+    });
+    var blank = T.keys.map(function (k) { return k === 'priv' ? false : ''; }), writes = [];
+    for (var j = 0; j < Math.max(D.length, x.rows.length); j++) {
+      var d = D[j], have = x.rows[j];
+      if (d && d.keep) continue;
+      if (d && d.row) { if (!have || have.empty || haveKey_(have, T) !== wantKey_(d.row, T)) writes.push([j, cells_(d.row, T)]); }
+      else if (have && !have.empty) writes.push([j, blank]);
+    }
+    if (TOP.entry + D.length + 20 > x.sh.getMaxRows()) formatTab_(x.sh, T, D.length + 300);
+    runs_(writes).forEach(function (run) {
+      x.sh.getRange(TOP.entry + run[0][0], 1, run.length, T.n).setValues(run.map(function (w) { return w[1]; }));
+    });
+    if (writes.length || force) {
+      changedSheet = true;
+      monthLines_(x.sh, T, D.map(function (d) { return d.row ? d.row.f.date.slice(0, 7) : ''; }), x.rows.length);
+      dropdowns_(x.sh, T, shared, priv, years);
+      applyPick_(x.sh, T); // a filter does not re-check rows by itself: rows moved, so filter again
+    }
   });
-  cur.forEach(function (r, i) {
-    var isNew = claimed[i] != null;
-    if (!isNew && (r.empty || !r.id)) return; // empty, or a row still being typed
-    var id = isNew ? claimed[i] : r.id, w = byId[id];
-    if (!isNew && placed[id]) return; // an unfinished copy of a row: left alone until Date, What and Amount make it a purchase
-    if (!w) { if (snap[r.id] || current[r.id] || p.dead[r.id] || gone(r.id)) dels.push(i); return; } // purchase gone
-    placed[id] = true;
-    if (isNew || wantKey_(w) !== haveKey_(r, fmt)) writes.push([i, cells_(w)]);
-  });
-  // a row that was there when this sync started but is gone now was deleted meanwhile: not put back, the next run deletes it
-  var had = {}; sheet.forEach(function (r) { if (r.id) had[r.id] = true; });
-  var extra = rows.filter(function (r) { if (placed[r.id]) return false; if (had[r.id] && snap[r.id]) { props.setProperty('dirty', '1'); return false; } return true; });
-  var grew = false;
-  runs_(writes.sort(function (a, b) { return a[0] - b[0]; })).forEach(function (run) {
-    buy.getRange(run[0][0] + 2, 1, run.length, NCOL).setValues(run.map(function (w) { return w[1]; }));
-  });
-  if (dels.length) {
-    ensureRows_(buy, buy.getMaxRows() + dels.length); grew = true;
-    runs_(dels.sort(function (a, b) { return a - b; }).map(function (i) { return [i]; })).reverse().forEach(function (run) { buy.deleteRows(run[0][0] + 2, run.length); });
-  }
-  if (extra.length) {
-    var start = Math.max(2, buy.getLastRow() + 1);
-    if (buy.getMaxRows() < start + extra.length + 200) { ensureRows_(buy, start + extra.length + 200); grew = true; }
-    buy.getRange(start, 1, extra.length, NCOL).setValues(extra.map(cells_));
-  }
-  if (grew || force) formatBuy_(buy);
-  var changedSheet = writes.length + dels.length + extra.length > 0;
-  if (changedSheet || force) dropdowns_(buy, shared, priv);
-  var want = rows.map(wantKey_);
+  var want = rows.map(function (r) { return wantKey_(r, TABS[r.tab]); });
 
-  // snapshot = what the Sheet now shows
+  // snapshot = what the Sheet now shows (not when a tab was left as it was: then it would not match)
   // (overwrite first, then clear what is left below: never a moment with no snapshot at all)
-  var snapVals = rows.map(function (r) { return [r.id, r.src, JSON.stringify(r.f)]; });
-  var oldN = snapSheet.getLastRow();
-  if (snapVals.length) snapSheet.getRange(1, 1, snapVals.length, 3).setNumberFormat('@').setValues(snapVals);
-  if (oldN > snapVals.length) snapSheet.getRange(snapVals.length + 1, 1, oldN - snapVals.length, 3).clearContent();
+  if (!aborted) {
+    var snapVals = rows.map(function (r) { return [r.id, r.src, JSON.stringify(r.f)]; });
+    var oldN = snapSheet.getLastRow();
+    if (snapVals.length) snapSheet.getRange(1, 1, snapVals.length, 3).setNumberFormat('@').setValues(snapVals);
+    if (oldN > snapVals.length) snapSheet.getRange(snapVals.length + 1, 1, oldN - snapVals.length, 3).clearContent();
+  }
 
   // summary only when the data changed
   var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([want, live_(shared.tx).length, fmt(new Date()).slice(0, 7), DASH])));

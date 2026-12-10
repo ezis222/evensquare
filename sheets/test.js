@@ -62,6 +62,7 @@ function makeSheet(name) {
       setValues: vals => { sh.calls++; vals.forEach((row, i) => { rows[r - 1 + i] = rows[r - 1 + i] || []; row.forEach((v, j) => { rows[r - 1 + i][c - 1 + j] = cellIn(v); }); }); return P; },
       clearContent: () => { for (let i = 0; i < nr; i++) if (rows[r - 1 + i]) for (let j = 0; j < nc; j++) rows[r - 1 + i][c - 1 + j] = ''; return P; },
       setValue: v => P.setValues([[v]]),
+      getValue: () => R.getValues()[0][0],
       setNumberFormat: () => P, setFontColor: () => P, setFontWeight: () => P, setBackground: () => P, setDataValidation: () => P, setFontSize: () => P,
       createFilter: () => P, protect: () => ({ setDescription: () => ({ setWarningOnly: () => {} }) }),
     };
@@ -87,7 +88,7 @@ function makeEnv(drive, cfgRows) {
       newDataValidation: () => { const b = { requireValueInList: () => b, requireCheckbox: () => b, setAllowInvalid: () => b, build: () => ({}) }; return b; },
     },
     DriveApp: drive.api,
-    PropertiesService: { getDocumentProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, setProperties: o => Object.assign(props, o), deleteProperty: k => delete props[k] }) },
+    PropertiesService: { getDocumentProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, setProperties: o => Object.assign(props, o), deleteProperty: k => delete props[k], getProperties: () => ({ ...props }) }) },
     CacheService: { getScriptCache: () => ({ get: k => cache[k] || null, put: (k, v) => { cache[k] = v; }, remove: k => delete cache[k] }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
     ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => { const t = { forSpreadsheet: () => t, onEdit: () => t, onChange: () => t, timeBased: () => t, everyMinutes: () => t, create: () => t }; return t; } },
@@ -486,6 +487,82 @@ test('ticking Private while the other tab changes mid-sync: no duplicate, nothin
   assert.strictEqual(Object.values(P.tx).filter(t => !t.deleted && t.merchant === 'Migros').length, 1, 'only once');
   assert.ok(!S.tx.b.deleted && !S.tx.c.deleted);
   assert.strictEqual(rowOf(eddie, 'a') && tabOf(eddie, 'a'), 'Private');
+});
+
+// ---------- settle up on Summary ----------
+const SR = 8; // settle-up row
+const sumEdit = (env, r, c, v) => { if (v !== undefined) env.sheets.Summary.edit(r, c, v); env.ctx.onEditSync({ range: { getSheet: () => ({ getName: () => 'Summary' }), getRow: () => r, getLastRow: () => r, getColumn: () => c } }); };
+const ledger = env => { const rows = env.sheets.Summary.rows, i = rows.findIndex(r => r && r[0] === 'Settle-ups (payments between you)'); return rows.slice(i + 2).filter(r => r && r[0] instanceof Date); };
+const ledgerRow = (env, k) => { const rows = env.sheets.Summary.rows, i = rows.findIndex(r => r && r[0] === 'Settle-ups (payments between you)'); return i + 3 + k; };
+
+test('settle up: the row suggests the debt, tick records it, balance becomes square', () => {
+  const { drive, eddie, ieva } = world();
+  const row = eddie.sheets.Summary.rows[SR - 1];
+  assert.strictEqual(row[0], 'Ieva pays you'); assert.strictEqual(row[3], 850);
+  sumEdit(eddie, SR, 9, true);
+  const pays = Object.values(drive.get('S').tx).filter(t => t.kind === 'transfer' && !t.deleted && t.source === 'sheet');
+  assert.strictEqual(pays.length, 1); assert.strictEqual(pays[0].amount, 850); assert.strictEqual(pays[0].paidBy, 'I'); assert.strictEqual(pays[0].toMember, 'E');
+  assert.strictEqual(eddie.sheets.Summary.rows[4][0], 'All square ✓');
+  assert.strictEqual(eddie.sheets.Summary.rows[SR - 1][0], 'Nothing to settle: all square ✓');
+  assert.strictEqual(ledger(eddie).length, 2, 'both payments listed'); assert.strictEqual(ledger(eddie)[0][3], 850, 'newest first');
+  minute(ieva); assert.strictEqual(ieva.sheets.Summary.rows[4][0], 'All square ✓');
+});
+
+test('settle up: a part payment with a note, typed amount survives a redraw', () => {
+  const { drive, eddie } = world();
+  sumEdit(eddie, SR, 4, '300'); sumEdit(eddie, SR, 6, 'cash');
+  const s = drive.get('S'); s.tx.z = ex('z', '2026-12-05', 2, 'Gum', 'E', { updatedAt: clock + 5 }); drive.put('S', s);
+  minute(eddie); // data changed → Summary redrawn: the 300 typed is still there (the debt is now 851)
+  assert.strictEqual(eddie.sheets.Summary.rows[SR - 1][3], 300);
+  sumEdit(eddie, SR, 9, true);
+  const p = Object.values(drive.get('S').tx).find(t => t.source === 'sheet' && t.kind === 'transfer');
+  assert.strictEqual(p.amount, 300); assert.strictEqual(p.note, 'cash');
+  assert.strictEqual(eddie.sheets.Summary.rows[SR - 1][3], 551, 'next suggestion = what is left');
+});
+
+test('settle up: bad amount is refused and the tick goes back', () => {
+  const { drive, eddie } = world();
+  sumEdit(eddie, SR, 4, 'abc'); sumEdit(eddie, SR, 9, true);
+  assert.ok(!Object.values(drive.get('S').tx).some(t => t.source === 'sheet'));
+  assert.strictEqual(eddie.sheets.Summary.rows[SR - 1][8], false);
+  assert.ok(eddie.toasts.some(m => /amount above 0/.test(m)));
+});
+
+test('settle-ups list: Delete removes it (struck through), tick again = Undo', () => {
+  const { drive, eddie } = world();
+  assert.strictEqual(ledger(eddie).length, 1);
+  sumEdit(eddie, ledgerRow(eddie, 0), 8, true);
+  assert.strictEqual(drive.get('S').tx.t.deleted, true);
+  assert.strictEqual(eddie.sheets.Summary.rows[4][0], 'CHF 870.00', 'balance without the payment');
+  assert.match(ledger(eddie)[0][4], /deleted/);
+  sumEdit(eddie, ledgerRow(eddie, 0), 8, true);
+  const t = drive.get('S').tx.t; assert.ok(!t.deleted); assert.strictEqual(t.amount, 20);
+  assert.strictEqual(eddie.sheets.Summary.rows[4][0], 'CHF 850.00');
+});
+
+test('settle-ups list: two rows ticked at once are both deleted; Undo after 6 h says too late', () => {
+  const { drive, eddie } = world();
+  const s = drive.get('S'); s.tx.t2 = { ...s.tx.t, id: 't2', date: '2026-11-25', amount: 5, updatedAt: clock + 1 }; drive.put('S', s);
+  minute(eddie);
+  const r0 = ledgerRow(eddie, 0);
+  eddie.sheets.Summary.edit(r0, 8, true); eddie.sheets.Summary.edit(r0 + 1, 8, true);
+  eddie.ctx.onEditSync({ range: { getSheet: () => ({ getName: () => 'Summary' }), getRow: () => r0, getLastRow: () => r0 + 1, getColumn: () => 8 } });
+  assert.ok(drive.get('S').tx.t.deleted && drive.get('S').tx.t2.deleted);
+  eddie.cache.trash = undefined; delete eddie.cache.trash; // 6 hours later the trash is gone
+  const s2 = drive.get('S'); s2.tx.a = { ...s2.tx.a, note: 'x', updatedAt: clock + 9 }; drive.put('S', s2); minute(eddie);
+  sumEdit(eddie, ledgerRow(eddie, 0), 8, true);
+  assert.ok(eddie.toasts.some(m => /Too late to undo/.test(m)) || ledger(eddie).every(r => !/deleted/.test(r[4])));
+});
+
+test('settle up: a Drive error keeps the request for the next run', () => {
+  const { drive, eddie } = world();
+  const orig = drive.api.getFileById; let boom = true;
+  drive.api.getFileById = id => { const f = orig(id); if (boom && id === 'S') { const sc = f.setContent; f.setContent = () => { throw new Error('Drive down'); }; } return f; };
+  sumEdit(eddie, SR, 4, '100'); assert.throws(() => sumEdit(eddie, SR, 9, true), /Drive down/);
+  assert.ok(eddie.props.settleReq, 'request kept');
+  boom = false; drive.api.getFileById = orig; minute(eddie);
+  const pays = Object.values(drive.get('S').tx).filter(t => t.source === 'sheet');
+  assert.strictEqual(pays.length, 1); assert.strictEqual(pays[0].amount, 100); assert.ok(!eddie.props.settleReq);
 });
 
 test('old Sheet after the code update: asks for Set up again, then rebuilds without deleting anything', () => {

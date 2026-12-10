@@ -377,8 +377,32 @@ var UI_ = { ink: '#0f1613', ink2: '#4a504c', muted: '#8a8981', accent: '#0f3d32'
 // soft tag colours for categories: [background, text]
 var TAGS_ = [['#e2ebe5', '#1d5c4b'], ['#f4ecdc', '#7a5c2e'], ['#e3edf9', '#1f5fa8'], ['#fbe6dc', '#a4471d'], ['#fae3ec', '#a63a66'], ['#e9e6fa', '#4b3cb0'], ['#dcf3ea', '#127a55'], ['#fdf1d6', '#8a5a00'], ['#f9e1e1', '#a83232'], ['#ecebe6', '#4a504c']];
 var PAL_ = ['#1d5c4b', '#c8a96a', '#2a78d6', '#eb6834', '#e87ba4', '#6250d6', '#1baf7a', '#b8b3a7'];
-var DASH = { cols: 12, colW: 92, cardRow: 4, chartRow: 8, chartRows: 16 };
+var DASH = { cols: 12, colW: 92, cardRow: 4, settleRow: 8, chartRow: 10, chartRows: 16 };
+// the settle-up row on Summary: which column holds what (1-based)
+var SETTLE = { amount: 4, date: 5, note: 6, tick: 9, del: 8 };
 
+// record a payment / delete one / undo a delete (all in the shared space). req: {from, to, amount, date, note}; dels: [{id, undo}]
+function settleApply_(shared, req, dels, trash, now, uid) {
+  var out = { changed: false, made: false, late: false, touched: {}, trash: [], restored: [] };
+  var put = function (rec) { shared.tx[rec.id] = rec; out.touched[rec.id] = rec; out.changed = true; };
+  var live = function (id) { var m = shared.members[id]; return m && !m.deleted; };
+  if (req && live(req.from) && live(req.to) && req.from !== req.to && req.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(req.date || '')) {
+    put({ id: uid(), kind: 'transfer', date: req.date, amount: r2_(req.amount), merchant: 'Settle up', desc: 'Settle up', currency: shared.currency || 'CHF',
+      category: null, paidBy: req.from, toMember: req.to, split: null, note: norm_(req.note), source: 'sheet', hash: '', createdAt: now, updatedAt: now });
+    out.made = true;
+  }
+  (dels || []).forEach(function (d) {
+    var t = shared.tx[d.id];
+    if (!d.undo) {
+      if (t && !t.deleted && t.kind === 'transfer') { out.trash.push({ id: d.id, src: 's', rec: t }); put({ id: d.id, deleted: true, updatedAt: now }); }
+    } else {
+      var g = trash[d.id];
+      if (g && g.rec && (!t || t.deleted)) { var rec = JSON.parse(JSON.stringify(g.rec)); rec.updatedAt = now; put(rec); out.restored.push(d.id); }
+      else if (!g && t && t.deleted) out.late = true;
+    }
+  });
+  return out;
+}
 function monLabel_(k) { return MON_[+k.slice(5, 7) - 1] + ' ' + k.slice(2, 4); }
 function addMonths_(k, n) { var y = +k.slice(0, 4), m = +k.slice(5, 7) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + pad_(m + 1); }
 function money_(cur, n) {
@@ -387,7 +411,8 @@ function money_(cur, n) {
 }
 function names_(list) { return list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1]; }
 
-function summary_(shared, priv, cfg, stamp, today) {
+function summary_(shared, priv, cfg, stamp, today, extra) {
+  extra = extra || {};
   var me = cfg.me, ms = members_(shared), cur = shared.currency || 'CHF', all = live_(shared.tx);
   var G = [], F = [], D = [], charts = [];
   var put = function (grid, r, c, v) { while (grid.length < r) grid.push([]); var row = grid[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; };
@@ -448,6 +473,22 @@ function summary_(shared, priv, cfg, stamp, today) {
   if (cl.length) card(3, 'TOP CATEGORY · ' + Y, cl[0], money_(cur, yc[cl[0]]) + (spend[Y] > 0.004 ? ' · ' + Math.round(100 * yc[cl[0]] / spend[Y]) + '% of ' + Y : ''));
   else card(3, 'TOP CATEGORY', '—', 'No spending yet');
 
+  // ---- settle up: the suggested payment (one that involves me first); amount, date and note can be changed; tick = record ----
+  var sr = DASH.settleRow, ui = { row: sr, ledger: {} };
+  var d0 = debts.filter(function (d) { return d.from === me || d.to === me; })[0] || debts[0];
+  if (d0) {
+    var dr = extra.draft && extra.draft.from === d0.from && extra.draft.to === d0.to ? extra.draft : {};
+    ui.from = d0.from; ui.to = d0.to; ui.date = dr.date || today;
+    [['AMOUNT', SETTLE.amount], ['DATE', SETTLE.date], ['NOTE', SETTLE.note], ['RECORD', SETTLE.tick]].forEach(function (x) { put(G, sr - 1, x[1], "'" + x[0]); st(sr - 1, x[1], 1, 1, 'label'); });
+    put(G, sr, 1, "'" + (d0.from === me ? 'You pay ' + who(d0.to) : who(d0.from) + (d0.to === me ? ' pays you' : ' pays ' + who(d0.to))));
+    st(sr, 1, 1, 3, 'settleLabel', d0.to === me ? 'good' : d0.from === me ? 'bad' : 'plain');
+    put(G, sr, SETTLE.amount, dr.amount > 0 ? dr.amount : d0.amount); st(sr, SETTLE.amount, 1, 1, 'input'); st(sr, SETTLE.amount, 1, 1, 'money');
+    put(G, sr, SETTLE.date, dr.date || today); st(sr, SETTLE.date, 1, 1, 'input'); st(sr, SETTLE.date, 1, 1, 'date');
+    put(G, sr, SETTLE.note, "'" + (dr.note || '')); st(sr, SETTLE.note, 1, SETTLE.tick - SETTLE.note, 'input');
+    put(G, sr, SETTLE.tick, false); st(sr, SETTLE.tick, 1, 1, 'tick');
+    put(G, sr, SETTLE.tick + 1, "'← tick to record this payment"); st(sr, SETTLE.tick + 1, 1, 3, 'muted');
+  } else { put(G, sr, 1, "'Nothing to settle: all square ✓"); st(sr, 1, 1, 6, 'settleLabel', 'good'); }
+
   // ---- chart data (hidden _charts tab) + chart specs ----
   var dc = 1, block = function (head, rows) {
     var c0 = dc;
@@ -504,11 +545,30 @@ function summary_(shared, priv, cfg, stamp, today) {
   table('Your spending by category, per month (your share of shared + your private)', ['Month', 'Total'].concat(catList), catRows(7, monLabel_), 2);
   table('Your spending by category, per year', ['Year', 'Total'].concat(catList), catRows(4, function (p) { return p; }), 2);
 
+  // ---- every settle-up, newest first; Delete tick per row (a deleted one stays struck through for a while: tick again = Undo) ----
+  var pays = all.filter(function (t) { return t.kind === 'transfer'; }).map(function (t) { return { t: t, dead: false }; })
+    .concat((extra.trash || []).map(function (t) { return { t: t, dead: true }; }));
+  pays.sort(function (a, b) { return a.t.date < b.t.date ? 1 : a.t.date > b.t.date ? -1 : (b.t.createdAt || 0) - (a.t.createdAt || 0); });
+  put(G, r, 1, "'Settle-ups (payments between you)"); st(r, 1, 1, 6, 'section'); r++;
+  ['Date', 'Paid by', 'To', 'Amount', 'Note', '', '', 'Delete'].forEach(function (h, j) { put(G, r, 1 + j, "'" + h); }); st(r, 1, 1, SETTLE.del, 'head'); r++;
+  if (!pays.length) { put(G, r, 1, "'No settle-ups yet"); st(r, 1, 1, 3, 'muted'); r++; }
+  else {
+    st(r, 1, pays.length, SETTLE.del, 'body'); st(r, 1, pays.length, 1, 'date'); st(r, 4, pays.length, 1, 'money'); st(r, SETTLE.del, pays.length, 1, 'tick');
+    pays.forEach(function (x, i) {
+      var t = x.t;
+      [t.date, "'" + who(t.paidBy), "'" + who(t.toMember), r2_(+t.amount || 0), "'" + (x.dead ? 'deleted · tick again to undo' : norm_(t.note))].forEach(function (v, j) { put(G, r + i, 1 + j, v); });
+      put(G, r + i, SETTLE.del, false);
+      if (x.dead) st(r + i, 1, 1, SETTLE.del - 1, 'struck');
+      ui.ledger[r + i] = { id: t.id, undo: x.dead };
+    });
+    r += pays.length;
+  }
+
   var w = Math.max(DASH.cols, G.reduce(function (a, x) { return Math.max(a, x.length); }, 1));
   G = G.map(function (x) { x = x.slice(); while (x.length < w) x.push(''); return x; });
   var dw = D.reduce(function (a, x) { return Math.max(a, x.length); }, 1);
   D = D.map(function (x) { x = x.slice(); while (x.length < dw) x.push(''); return x; });
-  return { grid: G, styles: F, data: D, charts: charts };
+  return { grid: G, styles: F, data: D, charts: charts, ui: ui };
 }
 
 // =====================================================================================================
@@ -710,6 +770,7 @@ function oldFilterViews_(ss) {
 function syncNow() { PropertiesService.getDocumentProperties().setProperty('dirty', '1'); sync_(true); SpreadsheetApp.getActive().toast('Synced', 'EvenSquare', 3); }
 function onEditSync(e) {
   var sh = e && e.range ? e.range.getSheet() : null, name = sh ? sh.getName() : SH.buy;
+  if (name === SH.sum) { summaryEdit_(e); return; }
   var T = name === SH.buy ? TABS.buy : name === SH.priv ? TABS.priv : null;
   if (!T) return;
   var props = PropertiesService.getDocumentProperties();
@@ -733,6 +794,41 @@ function onChangeSync(e) {
 }
 function minuteSync() { sync_(false); }
 
+// Summary: the settle-up row (typing there is kept as a draft; the tick records) and the Delete / Undo ticks of the list.
+// Each request is its own property, so two quick ticks never overwrite each other; unticking before the sync ran cancels.
+function summaryEdit_(e) {
+  if (!e || !e.range || typeof e.range.getRow !== 'function') return;
+  var props = PropertiesService.getDocumentProperties(), ui = JSON.parse(props.getProperty('settleUi') || 'null');
+  if (!ui) return;
+  var ss = SpreadsheetApp.getActive(), sum = ss.getSheetByName(SH.sum), r1 = e.range.getRow(), r2 = e.range.getLastRow(), c = e.range.getColumn();
+  var tz = ss.getSpreadsheetTimeZone(), fmt = function (d) { return Utilities.formatDate(d, tz, 'yyyy-MM-dd'); };
+  var cell = function (r, col) { return sum.getRange(r, col).getValue(); };
+  if (r1 === ui.row && r2 === ui.row && ui.from) {
+    var r = ui.row, date = parseDate_(cell(r, SETTLE.date), fmt, +fmt(new Date()).slice(0, 4));
+    var form = { from: ui.from, to: ui.to, amount: parseAmount_(cell(r, SETTLE.amount)), date: date, note: norm_(cell(r, SETTLE.note)) };
+    if (c !== SETTLE.tick) { // a draft: the date only when changed by hand, so an old draft does not keep an old "today"
+      props.setProperty('settleDraft', JSON.stringify({ from: form.from, to: form.to, amount: form.amount, date: date && date !== ui.date ? date : null, note: form.note }));
+      return;
+    }
+    if (cell(r, SETTLE.tick) !== true) { props.deleteProperty('settleReq'); return; }
+    if (!(form.amount > 0) || !form.date) {
+      sum.getRange(r, SETTLE.tick).setValue(false);
+      ss.toast('Fill in an amount above 0 and a date first.', 'EvenSquare', 8); return;
+    }
+    props.setProperties({ settleReq: JSON.stringify(form), dirty: '1' });
+    ss.toast('Recording the payment…', 'EvenSquare', 4);
+    sync_(false); return;
+  }
+  if (c !== SETTLE.del) return;
+  var any = false;
+  for (var r = r1; r <= r2; r++) {
+    var row = ui.ledger && ui.ledger[r]; if (!row) continue;
+    if (cell(r, SETTLE.del) === true) { props.setProperty('settleDel:' + row.id, row.undo ? 'undo' : 'del'); any = true; }
+    else props.deleteProperty('settleDel:' + row.id);
+  }
+  if (any) { props.setProperty('dirty', '1'); sync_(false); }
+}
+
 // [[i,…],[i+1,…],[i+5,…]] → [[[i,…],[i+1,…]], [[i+5,…]]]: one Sheets call per block of neighbouring rows
 function runs_(list) {
   var out = [];
@@ -750,13 +846,13 @@ function drawSummary_(ss, out) {
   sum.getCharts().forEach(function (c) { sum.removeChart(c); });
   if (sum.getMaxColumns() < W) sum.insertColumnsAfter(sum.getMaxColumns(), W - sum.getMaxColumns());
   var whole = sum.getRange(1, 1, sum.getMaxRows(), sum.getMaxColumns());
-  whole.breakApart(); sum.clear();
+  whole.breakApart(); whole.clearDataValidations(); sum.clear();
   whole.setFontColor(UI_.ink).setVerticalAlignment('middle');
   sum.getRange(1, 1, G.length, W).setValues(G);
   sum.setHiddenGridlines(true);
   for (var c = 1; c <= W; c++) sum.setColumnWidth(c, DASH.colW);
   sum.setRowHeight(1, 40); sum.setRowHeight(3, 10);
-  sum.setRowHeights(DASH.cardRow, 3, 26); sum.setRowHeight(DASH.cardRow + 1, 40); sum.setRowHeight(DASH.cardRow + 3, 14);
+  sum.setRowHeights(DASH.cardRow, 3, 26); sum.setRowHeight(DASH.cardRow + 1, 40); sum.setRowHeight(DASH.settleRow - 1, 20); sum.setRowHeight(DASH.settleRow, 34); sum.setRowHeight(DASH.settleRow + 1, 12);
 
   out.styles.forEach(function (s) {
     var g = sum.getRange(s.r, s.c, s.nr, s.nc);
@@ -772,6 +868,12 @@ function drawSummary_(ss, out) {
     }
     else if (s.k === 'money') g.setNumberFormat('#,##0.00');
     else if (s.k === 'signed') g.setNumberFormat('+#,##0.00;-#,##0.00;0.00').setFontWeight('bold');
+    else if (s.k === 'label') g.setFontSize(8).setFontWeight('bold').setFontColor(UI_.muted).setVerticalAlignment('bottom');
+    else if (s.k === 'settleLabel') g.merge().setFontSize(12).setFontWeight('bold').setFontColor(s.x === 'good' ? UI_.good : s.x === 'bad' ? UI_.bad : UI_.ink);
+    else if (s.k === 'input') { if (s.nc > 1) g.merge(); g.setBackground('#ffffff').setFontWeight('bold').setBorder(true, true, true, true, null, null, UI_.line, SpreadsheetApp.BorderStyle.SOLID); }
+    else if (s.k === 'date') g.setNumberFormat('dd.mm.yyyy').setHorizontalAlignment('left');
+    else if (s.k === 'tick') g.setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build()).setHorizontalAlignment('center');
+    else if (s.k === 'struck') g.setFontLine('line-through').setFontColor(UI_.muted);
     else if (s.k === 'card') {
       var bgc = s.x === 'good' ? UI_.goodSoft : s.x === 'bad' ? UI_.badSoft : UI_.soft, ink = s.x === 'good' ? UI_.good : s.x === 'bad' ? UI_.bad : UI_.ink;
       g.setBackground(bgc).setBorder(true, true, true, true, null, null, '#ffffff', SpreadsheetApp.BorderStyle.SOLID_THICK);
@@ -848,7 +950,7 @@ function syncLocked_(force) {
 
   var S = fileAt_(cfg.sharedFileId), P = cfg.privateFileId ? fileAt_(cfg.privateFileId) : null; // dates only: cheap
   var seen = JSON.parse(props.getProperty('seen') || '{}');
-  var dirty = props.getProperty('dirty') === '1';
+  var dirty = props.getProperty('dirty') === '1' || Object.keys(props.getProperties()).some(function (k) { return k === 'settleReq' || k.indexOf('settleDel:') === 0; }); // a waiting settle-up counts too
   var cache = CacheService.getScriptCache();
   var recent = JSON.parse(cache.get('recent') || '{"s":{},"p":{}}');
   var trash = JSON.parse(cache.get('trash') || '{}'); // purchases deleted here lately: {id: {src, rec, at}}
@@ -900,6 +1002,19 @@ function syncLocked_(force) {
 
   var now = Date.now();
   var res = apply_(shared, priv, p, cfg, now, function () { return Utilities.getUuid(); });
+  // settle-ups ticked on Summary (read and cleared together, so a tick made meanwhile waits for the next run)
+  // (cleared only after Drive is written, so an error keeps them for the next run)
+  var allProps = props.getProperties(), sreqRaw = allProps.settleReq || null, sreq = sreqRaw ? JSON.parse(sreqRaw) : null;
+  var sdelKeys = Object.keys(allProps).filter(function (k) { return k.indexOf('settleDel:') === 0; });
+  var sdel = sdelKeys.map(function (k) { return { id: k.slice(10), undo: allProps[k] === 'undo' }; });
+  if (sreq || sdel.length) {
+    var sres = settleApply_(shared, sreq, sdel, trash, now, function () { return Utilities.getUuid(); });
+    if (sres.changed) { res.changed.s = true; Object.keys(sres.touched).forEach(function (id) { res.touched.s[id] = sres.touched[id]; }); }
+    res.trash = res.trash.concat(sres.trash); sres.restored.forEach(function (id) { p.restores.push({ id: id }); });
+    if (sreq && !sres.made) ss.toast('That payment could not be recorded: check the amount and date.', 'EvenSquare', 10);
+    if (sres.late) ss.toast('Too late to undo that delete (only possible for 6 hours).', 'EvenSquare', 10);
+    props.deleteProperty('sumHash'); // redraw Summary in any case, so the ticks go back
+  }
   ['s', 'p'].forEach(function (k) {
     if (!res.changed[k] && !lost[k]) return;
     var F = k === 's' ? S : P, local = k === 's' ? shared : priv;
@@ -909,6 +1024,10 @@ function syncLocked_(force) {
     if (k === 's') shared = merged; else priv = merged;
     Object.keys(res.touched[k]).forEach(function (id) { recent[k][id] = res.touched[k][id]; });
   });
+  if (sreq || sdel.length) { // done: clear exactly what was read (a tick made meanwhile stays for the next run)
+    if (sreq) { if (props.getProperty('settleReq') === sreqRaw) props.deleteProperty('settleReq'); props.deleteProperty('settleDraft'); }
+    sdelKeys.forEach(function (k) { if (props.getProperty(k) === allProps[k]) props.deleteProperty(k); });
+  }
   // keep written records for 10 minutes so an overwrite by a slower writer gets repaired on the next run
   var t0 = now - 10 * 60000;
   ['s', 'p'].forEach(function (k) { Object.keys(recent[k]).forEach(function (id) { if ((recent[k][id].updatedAt || 0) < t0) delete recent[k][id]; }); });
@@ -967,9 +1086,13 @@ function syncLocked_(force) {
   }
 
   // summary only when the data changed
-  var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([want, live_(shared.tx).length, fmt(new Date()).slice(0, 7), DASH])));
+  var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([want, live_(shared.tx).length, fmt(new Date()).slice(0, 7), DASH, Object.keys(trash).sort()])));
   if (force || hash !== props.getProperty('sumHash')) {
-    try { drawSummary_(ss, summary_(shared, priv, cfg, Utilities.formatDate(new Date(), tz, 'dd.MM.yyyy HH:mm'), fmt(new Date()))); props.setProperty('sumHash', hash); }
+    var payTrash = Object.keys(trash).filter(function (id) { var x = trash[id], t = shared.tx[id]; return x.src === 's' && x.rec && x.rec.kind === 'transfer' && (!t || t.deleted); }).map(function (id) { return trash[id].rec; });
+    try {
+      var out = summary_(shared, priv, cfg, Utilities.formatDate(new Date(), tz, 'dd.MM.yyyy HH:mm'), fmt(new Date()), { draft: JSON.parse(props.getProperty('settleDraft') || 'null'), trash: payTrash });
+      drawSummary_(ss, out); props.setProperties({ sumHash: hash, settleUi: JSON.stringify(out.ui) });
+    }
     catch (e) { console.warn('Summary: ' + e); ss.toast('The Summary tab could not be drawn: ' + e, 'EvenSquare', 10); }
   }
 

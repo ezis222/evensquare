@@ -50,6 +50,7 @@
     download: '<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     file: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+    sheet: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/>',
     share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 4.6a3.2 3.2 0 0 1 0 6.2M21 20a6 6 0 0 0-3.6-5.5"/>',
@@ -488,7 +489,9 @@
 
   function renderShell() {
     const r = route();
-    $('#nav').innerHTML = VIEWS.map(([id, label, ic]) => `<a href="#/${id}" class="${r === id ? 'on' : ''}">${icon(ic)}<span>${label}</span></a>`).join('');
+    // "Google Sheet" opens my Sheet in a new tab (only once it is made: Settings → Google Sheet), just above Settings
+    const sheetLink = LOC.sheetId ? `<a href="${esc(sheetUrl(LOC.sheetId))}" target="_blank" rel="noopener" title="Open my Google Sheet">${icon('sheet')}<span>Google Sheet</span></a>` : '';
+    $('#nav').innerHTML = VIEWS.map(([id, label, ic]) => (id === 'settings' ? sheetLink : '') + `<a href="#/${id}" class="${r === id ? 'on' : ''}">${icon(ic)}<span>${label}</span></a>`).join('');
     const tab = (id, label, ic) => `<a href="#/${id}" class="${r === id || (id === 'dashboard' && r === 'analytics') ? 'on' : ''}">${icon(ic)}${label}</a>`;
     $('#tabbar').innerHTML = tab('dashboard', 'Shared', 'home') + tab('mine', 'Mine', 'lock') + `<a data-act="add" href="javascript:void 0"><span class="add">${icon('plus')}</span></a>` + tab('transactions', 'Activity', 'list') + tab('settle', 'Settle', 'scale') + tab('settings', 'Settings', 'settings');
     const ss = Object.values(DB.spaces).filter(x => !x.personal);

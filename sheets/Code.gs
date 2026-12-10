@@ -690,6 +690,8 @@ function dropdowns_(sh, T, shared, priv, years) {
   var tot = function (k) { sh.getRange(TOP.pick, T.c[k] + 1).setFormula('=SUBTOTAL(109,' + L(k) + TOP.first + ':' + L(k) + ')').setNumberFormat('"Σ "#,##0.00'); };
   tot('amount'); if ('share' in T.c) tot('share');
 
+  // tick boxes again on every redraw: deleting or moving rows can leave a cell with plain TRUE / FALSE text
+  sh.getRange(TOP.entry, T.c.priv + 1, body, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build()).setHorizontalAlignment('center');
   var cats = {}; [shared, priv].forEach(function (s) { if (s) live_(s.categories).forEach(function (c) { cats[c.name] = 1; }); });
   var any = function (l) { return SpreadsheetApp.newDataValidation().requireValueInList(l, true).setAllowInvalid(true).build(); };
   var catNames = Object.keys(cats);

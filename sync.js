@@ -245,6 +245,21 @@
     return merged;
   };
 
+  // ---------- Google Sheet (sheets/Code.gs keeps it in two-way sync with the JSON files) ----------
+  // An .xlsx made in the browser is uploaded with conversion to a Google Sheet: drive.file is enough, no Sheets API.
+  S.createSheet = async (name, bytes) => {
+    const meta = { name, mimeType: 'application/vnd.google-apps.spreadsheet', parents: [await folderId()], appProperties: { evensquare: 'sheet' } };
+    const boundary = 'evensquare' + Date.now();
+    const body = new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`, bytes, `\r\n--${boundary}--`]);
+    const r = await api('/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body });
+    return (await r.json()).id;
+  };
+  // my Sheet, made on any of my devices (trashed ones don't count)
+  S.findSheet = async () => {
+    const q = encodeURIComponent(`appProperties has { key='evensquare' and value='sheet' } and 'me' in owners and trashed=false`);
+    return ((await (await api(`/drive/v3/files?q=${q}&orderBy=createdTime desc&fields=files(id)`)).json()).files || [])[0]?.id || null;
+  };
+
   // the user's own private file (created on another of their computers)
   S.findPersonal = async () => {
     const q = encodeURIComponent(`appProperties has { key='evensquare' and value='personal' } and 'me' in owners and trashed=false`);

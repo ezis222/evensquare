@@ -920,6 +920,8 @@
 
       <div class="card"><div class="card-h"><h3>Google Drive sync</h3></div>${syncCard(s)}</div>
 
+      ${s.demo ? '' : `<div class="card"><div class="card-h"><h3>Google Sheet</h3></div>${sheetCard()}</div>`}
+
       <div class="card"><div class="card-h"><h3>Categories</h3><button class="btn sm" data-act="addCat">${icon('plus')} Add</button></div>
         <div class="chips">${cats(s).map(c => `<button class="chip" data-act="editCat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('')}</div></div>
 
@@ -955,6 +957,59 @@
       ${s.driveFileId ? `<div class="field"><span>Invite someone (they get edit access to this space's file)</span><div class="row"><input class="input" id="shareEmail" type="email" placeholder="partner@gmail.com" style="flex:1"><button class="btn" data-act="share" ${on ? '' : 'disabled'}>${icon('share')} Invite</button></div></div>
         <div class="field"><span>Invite link (send it after inviting their email above)</span><div class="row"><input class="input" readonly value="${esc(inviteLink(s))}" style="flex:1;font-size:12px"><button class="btn sm" data-act="copyInvite">${navigator.share ? 'Share' : 'Copy'}</button></div></div>` :`<p class="small muted" style="margin:0">Connect to create this space's file in your Drive folder “EvenSquare”.</p>`}
       <p class="small muted" style="margin:0">Last sync: ${s.lastSyncedAt ? new Date(s.lastSyncedAt).toLocaleString() : 'never'}${syncSt.msg ? ' · ' + esc(syncSt.msg) : ''}</p></div>`;
+  }
+
+  // ---------- Google Sheet: all my purchases (shared + my private) in one Sheet, kept in sync by sheets/Code.gs ----------
+  const sheetUrl = id => 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(id) + '/edit';
+  function sheetCard() {
+    const id = LOC.sheetId, sh = sharedSpace(), others = sh ? members(sh).filter(m => m.id !== meId(sh)).map(m => m.name) : [];
+    if (!id) return `<p class="small muted" style="margin-top:0">All your purchases in one Google Sheet: shared and your private ones together, with Year and Month to sort by, a Private tick on each row and a Summary tab. Edits there sync back here within a minute.${others.length ? ` ${esc(others.join(' and '))} makes their own Sheet the same way, so private stays private.` : ''}</p>
+      <button class="btn primary" data-act="sheetCreate" ${K.sync.configured() ? '' : 'disabled'}>${icon('file')} Create my Google Sheet</button>`;
+    return `<div style="display:flex;flex-direction:column;gap:10px"><div class="row"><a class="btn primary" href="${esc(sheetUrl(id))}" target="_blank" rel="noopener">${icon('file')} Open my Sheet</a><button class="btn" data-act="sheetSteps">Setup steps</button></div>
+      <p class="small muted" style="margin:0">Only needs setting up once. If the Sheet stays empty, open the steps again.</p></div>`;
+  }
+  let sheetScript = null;
+  const loadSheetScript = () => sheetScript ? Promise.resolve(sheetScript) : fetch('sheets/Code.gs', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('Could not load the script'); return r.text(); }).then(t => (sheetScript = t));
+  function sheetSteps() {
+    loadSheetScript().catch(() => {}); // ready before the Copy tap (iPhone only copies inside the tap itself)
+    const steps = [
+      `<a class="btn sm primary" href="${esc(sheetUrl(LOC.sheetId))}" target="_blank" rel="noopener">Open my Sheet</a> (easiest on a computer)`,
+      'In the Sheet: menu <b>Extensions → Apps Script</b>.',
+      `Delete the few lines already there and paste the script: <button class="btn sm" data-act="sheetCopy">Copy script</button>`,
+      'On the left, next to <b>Services</b>, click <b>+</b>, choose <b>Google Sheets API</b>, click <b>Add</b>. (This adds the ready filter views: This month, Last month, This year…)',
+      'Click 💾 <b>Save</b>. At the top pick <b>setup</b> and click <b>Run</b>.',
+      'Google asks for permission: choose your account → <b>Advanced</b> → <b>Go to … (unsafe)</b> → <b>Allow</b>. Google shows this warning for every personal script; this one is your own copy and only talks to your EvenSquare files.',
+      'Back in the Sheet it fills in within a minute. Done: from now on it keeps itself in sync.',
+    ];
+    openModal(`<div class="modal-h"><h2>Set up your Sheet</h2><button class="btn icon" data-act="close" aria-label="Close">${icon('x')}</button></div>
+      <ol style="margin:0;padding-left:20px;line-height:1.7;display:flex;flex-direction:column;gap:6px">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
+      <p class="small muted" style="margin:12px 0 0">In the Sheet: tick <b>Private</b> to make a purchase yours, delete a row to delete it, type a new row (Date, What, Amount) to add one. Filter views: <b>Data → Filter views</b>.</p>`);
+  }
+  async function sheetCreate(btn) {
+    const sh = sharedSpace();
+    if (!sh || typeof XLSX === 'undefined') return toast('Still loading, try again in a moment');
+    const who = mem(sh, meId(sh)).name;
+    if (!confirm(`Create the Sheet for ${who}? (Not you? Pick "This is me" under People first.)`)) return;
+    btn.disabled = true; btn.textContent = 'Creating…';
+    try {
+      if (!K.sync.hasToken()) await K.sync.connect(true);
+      personal(true); // the Sheet needs my private file too
+      await syncNow(false);
+      if (!personal().driveFileId || !sharedSpace()?.driveFileId) await syncNow(false); // a sync already running may have started before My spending existed
+      let id = await K.sync.findSheet(); // already made on another device → reuse it
+      if (!id) {
+        const sh = sharedSpace(), p = personal(), me = meId(sh); // fresh copies: the sync above replaced them
+        if (!sh) throw new Error('No shared space');
+        if (!sh.driveFileId || !p || !p.driveFileId) throw new Error('Sync with Google Drive first (Settings → Sync now)');
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Date', 'Year', 'Month', 'What', 'Amount', 'My share', 'Currency', 'Category', 'Paid by', 'Private', 'Note', 'ID']]), 'Purchases');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Not set up yet: in this Sheet open Extensions → Apps Script (steps in EvenSquare → Settings → Google Sheet).']]), 'Summary');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['sharedFileId', sh.driveFileId], ['privateFileId', p.driveFileId], ['me', me], ['meName', mem(sh, me).name], ['version', '1']]), '_config');
+        const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+        id = await K.sync.createSheet(`EvenSquare – ${mem(sh, me).name}'s purchases`, bytes);
+      }
+      LOC.sheetId = id; persistLoc(); render(); sheetSteps();
+    } catch (e) { console.warn(e); toast(e.message || 'Could not create the Sheet'); btn.disabled = false; btn.textContent = 'Create my Google Sheet'; }
   }
 
   // ---------- charts ----------
@@ -1900,6 +1955,9 @@
     theme: el => { LOC.theme = el.dataset.v; persistLoc(); applyTheme(); render(); },
     saveClientId: () => { const v = $('#clientIdIn').value.trim(); if (!/apps\.googleusercontent\.com$/.test(v)) return toast('That does not look like a Client ID'); localStorage.setItem('evensquare.clientId', v); render(); },
     syncNow: () => syncNow(true),
+    sheetCreate: el => sheetCreate(el),
+    sheetSteps: () => sheetSteps(),
+    sheetCopy: async () => { try { const t = sheetScript || await loadSheetScript(); await navigator.clipboard.writeText(t); toast('Script copied: paste it in Apps Script'); } catch (_) { toast('Could not copy. Open sheets/Code.gs on the site and copy it from there'); } },
     disconnect: () => { K.sync.disconnect(); setSync('idle'); render(); },
     share: async () => { const email = $('#shareEmail').value.trim(); if (!/@/.test(email)) return toast('Enter an email'); try { await K.sync.share(space().driveFileId, email, inviteLink(space())); toast('Invite sent to ' + email); $('#shareEmail').value = ''; } catch (e) { toast(e.message); } },
     copyInvite: async () => { const url = inviteLink(space()); if (navigator.share) { try { await navigator.share({ title: 'Join me on EvenSquare', text: 'Our shared finances on EvenSquare:', url }); } catch (_) {} } else { await navigator.clipboard.writeText(url); toast('Invite link copied'); } },
